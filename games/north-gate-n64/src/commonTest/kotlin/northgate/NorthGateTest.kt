@@ -35,6 +35,8 @@ class NorthGateTest {
                 }
             }
             assertTrue(game.pose in visible)
+            val tick = (frame + 1) % GateReplay.TICKS
+            assertTrue(Art.FLIGHT.meshAt(tick) in visible)
             meshes.addAll(visible)
             when (frame % GateReplay.TICKS) {
                 47 -> assertFalse(Chamber.court.meshBase + 1 in visible)
@@ -42,6 +44,7 @@ class NorthGateTest {
                 345 -> assertFalse(Chamber.cave.meshBase in visible)
             }
         }
-        assertEquals((Art.IDLE..Art.SHADOW).toSet() + (20..26) + (30..33), meshes)
+        val flight = Art.FLIGHT.firstMeshId until Art.FLIGHT.firstMeshId + Art.FLIGHT.frameCount
+        assertEquals((Art.IDLE..Art.SHADOW).toSet() + (20..26) + (30..33) + flight, meshes)
     }
 }

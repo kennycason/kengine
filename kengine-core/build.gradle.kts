@@ -42,6 +42,10 @@ kotlin {
                 api(project(":kengine-math"))
             }
         }
+        // Only the offline GLB baker reads JSON. Console tasks compile commonMain directly.
+        jvmMain.dependencies {
+            implementation(libs.kotlinxSerializationJson)
+        }
         val commonTest by getting {
             dependencies {
                 implementation(kotlin("test"))

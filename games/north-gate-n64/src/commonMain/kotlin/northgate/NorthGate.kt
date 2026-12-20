@@ -24,6 +24,7 @@ class NorthGate : PortableGame {
     private val decks = arrayOf(lift)
     private var previous = 0
     private var spin = 0
+    private var flightTick = 0
     private var phase = 0
     internal var found = 0
         private set
@@ -51,10 +52,12 @@ class NorthGate : PortableGame {
             found = 0
             home = false
             spin = 0
+            flightTick = 0
             enter(Chamber.court, 240)
             return
         }
         spin = (spin + 6) and 1023
+        flightTick = (flightTick + 1) % Art.FLIGHT.durationTicks
         val inside = room.id == Chamber.CAVE
         if (inside) {
             // Dwell for 48 ticks at each end. Walk aboard at the bottom.
@@ -140,6 +143,10 @@ class NorthGate : PortableGame {
         val z = body.z
         render.drawWorld3D(room.id, camera.x, camera.y, camera.z, camera.yaw, camera.pitch, 340)
         render.drawMesh3D(pose, x, y, z, animation.yaw)
+        // Hover above the south path. The wings and body motion come from the GLB.
+        val drift = (abs(spin - 512) - 256) / 12
+        val bob = abs((spin and 511) - 256) / 16
+        render.drawMesh3D(Art.FLIGHT.meshAt(flightTick), -96 + drift, 78 + bob, 235, drift)
         for (i in room.blocks.indices) {
             val box = room.blocks[i]
             if (!camera.obstructed(x, y + 4, z, box, targetHeight = 46)) {

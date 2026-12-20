@@ -1,12 +1,13 @@
 package com.kengine.n64
 
 import com.kengine.three.HeightField3D
+import com.kengine.three.MeshClip3D
 import com.kengine.three.SolidBox3D
 import java.io.ByteArrayOutputStream
 import java.io.DataOutputStream
 
 /**
- * Offline, opaque flat-color geometry for the libdragon GL host. Integers are
+ * Offline procedural geometry and imported GLB poses for the libdragon GL host. Integers are
  * game units. Pass colors as 0xRRGGBB. No geometry builder runs on the console.
  */
 class N64World {
@@ -15,25 +16,53 @@ class N64World {
         const val MAX_RESIDENT_MESHES = 64
     }
 
-    private val meshes = linkedMapOf<Int, Mesh>()
+    private val meshes = linkedMapOf<Int, ResidentMesh>()
 
     private val rooms = linkedMapOf<Int, ByteArray>()
 
     /** Permanently resident geometry, available to both world and instance commands. */
     fun mesh(id: Int, build: Mesh.() -> Unit) {
-        require(meshes.size < MAX_RESIDENT_MESHES) {
-            "Exceeded $MAX_RESIDENT_MESHES resident meshes. Bake static scenery with room()."
+        reserve(id, 1)
+        meshes[id] = buildMesh(id, build).resident()
+    }
+
+    /** Bake the authored rest pose, including the scene hierarchy and skin. */
+    fun model(id: Int, model: N64Glb) {
+        reserve(id, 1)
+        meshes[id] = model.restPose()
+    }
+
+    /** Keep just one pose from a clip, for example the apex of a jump. */
+    fun pose(id: Int, model: N64Glb, name: String, seconds: Double) {
+        reserve(id, 1)
+        meshes[id] = model.sample(name, seconds)
+    }
+
+    /** Bake a full named clip. Loops omit the repeated end pose. One-shots include it. */
+    fun animation(clip: MeshClip3D, model: N64Glb, name: String) {
+        reserve(clip.firstMeshId, clip.frameCount)
+        val poses = model.sample(name, clip.frameCount, clip.loop)
+        poses.forEachIndexed { i, pose -> meshes[clip.firstMeshId + i] = pose }
+    }
+
+    private fun reserve(first: Int, count: Int) {
+        require(count <= MAX_RESIDENT_MESHES - meshes.size) {
+            "Exceeded $MAX_RESIDENT_MESHES resident meshes. Reduce poses or bake scenery with room()."
         }
-        meshes[id] = buildMesh(id, build)
+        repeat(count) { checkId(first + it) }
+    }
+
+    private fun checkId(id: Int) {
+        require(id != 0 && id !in meshes && id !in rooms) { "Missing or duplicate mesh ID $id" }
     }
 
     /** A world command loads one room at a time from DragonFS. */
     fun room(id: Int, build: Mesh.() -> Unit) {
+        checkId(id)
         rooms[id] = buildMesh(id, build).pack(id)
     }
 
     private fun buildMesh(id: Int, build: Mesh.() -> Unit): Mesh {
-        require(id != 0 && id !in meshes && id !in rooms) { "Missing or duplicate mesh ID $id" }
         val mesh = Mesh().apply(build)
         require(mesh.faces.isNotEmpty()) { "Mesh $id has no triangles" }
         return mesh
@@ -46,9 +75,8 @@ class N64World {
 
     /** Raw payload sizes. Linker padding, descriptors and GL display lists are extra. */
     fun report(): String {
-        val geometryBytes = meshes.values.sumOf {
-            it.vertices.size * 6 + it.triangleCount * 16 + it.faces.size * 4
-        }
+        val geometryBytes = meshes.values.sumOf { it.vertices.size * 2 } +
+            meshes.values.map { it.layout }.distinct().sumOf { it.bytes }
         val largest = rooms.values.maxOfOrNull { it.size } ?: 0
         return "${meshes.size}/$MAX_RESIDENT_MESHES resident meshes ($geometryBytes bytes), " +
             "${rooms.size} streamed rooms (${rooms.values.sumOf { it.size }} bytes), " +
@@ -134,10 +162,24 @@ class N64World {
 
         internal val triangleCount get() = faces.values.sumOf { it.size / 3 }
 
-        internal fun triangles(emit: (Int, Int, Int, Int) -> Unit) {
-            faces.values.forEachIndexed { material, indices ->
-                for (j in indices.indices step 3) emit(indices[j], indices[j + 1], indices[j + 2], material)
+        internal fun resident(): ResidentMesh {
+            val rows = ShortArray(vertices.size * 3)
+            for ((p, i) in vertices) {
+                rows[3 * i] = p.x.toShort()
+                rows[3 * i + 1] = p.y.toShort()
+                rows[3 * i + 2] = p.z.toShort()
             }
+            val triangles = IntArray(triangleCount * 4)
+            var cursor = 0
+            faces.values.forEachIndexed { material, indices ->
+                for (j in indices.indices step 3) {
+                    triangles[cursor++] = indices[j]
+                    triangles[cursor++] = indices[j + 1]
+                    triangles[cursor++] = indices[j + 2]
+                    triangles[cursor++] = material
+                }
+            }
+            return ResidentMesh(rows, MeshLayout(triangles, faces.keys.map(::abgr).toIntArray()))
         }
 
         internal fun abgr(rgb: Int) =
@@ -175,29 +217,9 @@ class N64World {
         require(meshes.isNotEmpty() || rooms.isNotEmpty())
         appendLine("#pragma once")
         appendLine("#include \"kengine_n64_world_mesh_types.h\"")
-        appendLine("#define KENGINE_N64_RESIDENT_MESH_COUNT ${meshes.size}")
-        val records = mutableListOf<String>()
-        meshes.entries.forEachIndexed { i, (id, mesh) ->
-            val name = "mesh_$i"
-            appendLine("static const int16_t ${name}_xyz[] = {")
-            for (p in mesh.vertices.keys) appendLine("    ${p.x}, ${p.y}, ${p.z},")
-            appendLine("};")
-            appendLine("static const int ${name}_tri[] = {")
-            mesh.triangles { a, b, c, material -> appendLine("    $a, $b, $c, $material,") }
-            appendLine("};")
-            appendLine("static const int ${name}_colors[] = {")
-            for (rgb in mesh.faces.keys) appendLine("    ${mesh.abgr(rgb)},")
-            appendLine("};")
-            records += "    { $id, ${mesh.vertices.size}, ${mesh.triangleCount}, ${mesh.faces.size}, 3, 0, " +
-                "${name}_xyz, ${name}_tri, ${name}_colors, 0 },"
-        }
-        if (records.isNotEmpty()) {
-            appendLine("static const KengineWorldMesh meshes[] = {")
-            records.forEach { appendLine(it) }
-            appendLine("};")
-        }
+        writeResidents(meshes)
         appendLine("static const KengineWorldMesh* kengine_find_world_mesh(int id) {")
-        if (records.isNotEmpty()) {
+        if (meshes.isNotEmpty()) {
             appendLine("    for (int i = 0; i < ${meshes.size}; ++i) if (meshes[i].mesh_id == id) return &meshes[i];")
         }
         appendLine("    return 0;")

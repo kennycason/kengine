@@ -3,6 +3,7 @@ package northgate
 import com.kengine.math.IntRect
 import com.kengine.three.CharacterMotor3D
 import com.kengine.three.HeightField3D
+import com.kengine.three.MeshClip3D
 import com.kengine.three.SolidBox3D
 
 internal object Art {
@@ -15,6 +16,7 @@ internal object Art {
     const val SUN = 9
     const val LIFT = 10
     const val SHADOW = 11
+    val FLIGHT = MeshClip3D(firstMeshId = 40, frameCount = 8, ticksPerFrame = 2)
 }
 
 // The JVM baker and portable game both read these coordinates.

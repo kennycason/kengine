@@ -196,7 +196,8 @@ The Nintendo 64 ROM target lives in [`games/boxxle-n64/`](games/boxxle-n64/) and
 
 Jump onto a bridge, walk underneath it and ride a lift through two streamed
 N64 rooms. The [example](games/north-gate-n64/README.md) includes a Mac
-collision map, a JVM asset baker and a replay ROM.
+collision map, a replay ROM and a [GLB baker](docs/NINTENDO_64.md#importing-textured-glb-models-and-animations)
+that turns a textured butterfly rig into eight poses for the console.
 
 ```shell
 ./gradlew :games:north-gate-n64:runN64 -Pkengine.enableNintendo64=true

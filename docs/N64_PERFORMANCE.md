@@ -272,8 +272,8 @@ fourth lap with ten room reads. These samples cover the replay build.
 ### North Gate II
 
 The [playable example](../games/north-gate-n64/README.md) builds a 496 KiB
-ROM. The JVM baker reported 25,126 bytes of resident vertex, triangle and
-color arrays. The linked GL resource table is 2,880 bytes for 20 slots,
+ROM. Before adding Sunwing, the JVM baker reported 25,126 bytes of resident
+vertex, triangle and color arrays. The GL resource table used 2,880 bytes for 20 slots,
 before display-list allocations. The two rooms contain 402 triangles each.
 Their 9,008-byte DragonFS pack shares a 4,528-byte buffer. An earlier version
 used 14,496 bytes. Coarser cells on planar terrain and fewer faces on the
@@ -289,6 +289,23 @@ lap three after five room loads. All four samples showed zero drops and
 24–26 FPS. The playable ROM opened at 30 FPS at frame 100. These are
 emulator spot checks. Test on physical hardware before assuming a memory
 or frame budget.
+
+#### Sunwing GLB animation
+
+The [GLB baker](NINTENDO_64.md#importing-textured-glb-models-and-animations)
+adds 4,076 bytes of raw payload to North Gate II. The eight distinct poses
+each cost 220 bytes for 22 position/UV rows. All eight share one 2,048-byte
+texture, 256 bytes of triangle records and 12 bytes of colors. The linked
+playable ELF contains one 32-byte texture descriptor and a 4,032-byte GL
+resource table for 28 slots. The total resident payload is 29,202 bytes.
+The room pack stayed byte-identical and the playable ROM still occupies
+496 KiB.
+
+In ares v148 the replay showed 3,115 KiB used at frame 73 and 3,128 of
+7,268 KiB at frames 614 and 1,837. The latter sample was in the third lap
+after five room loads. Each sample showed zero drops. The separate playable
+ROM showed 3,122 KiB at frames 62, 193 and 315 with the butterfly visible.
+These measurements cover the emulator only.
 
 ### Profiling the platformer
 

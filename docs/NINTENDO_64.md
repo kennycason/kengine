@@ -58,11 +58,14 @@ tracks with `music` to control resident PCM size.
 The [room baker](../kengine-setup/templates/room/BakeRoom.kt) runs on the JVM.
 It uses [N64World](../kengine-core/src/jvmMain/kotlin/com/kengine/n64/N64World.kt)
 to index signed 16-bit positions and group triangles by opaque RGB color.
-Use distinct nonzero IDs across both kinds of geometry.
+Use distinct nonzero IDs across rooms, procedural meshes and imported poses.
 
 | Baker call | Render command | Lifetime |
 |---|---|---|
 | `world.mesh(id) { … }` | `drawMesh3D` or `drawWorld3D` | Resident header data and one GL slot per baked mesh |
+| `world.model(id, model)` | `drawMesh3D` | Resident GLB rest pose |
+| `world.pose(id, model, name, seconds)` | `drawMesh3D` | One resident frame sampled from a GLB clip |
+| `world.animation(clip, model, name)` | `drawMesh3D(clip.meshAt(tick), …)` | One resident mesh per sampled frame |
 | `world.room(id) { … }` | `drawWorld3D` | One buffer sized for the largest room, drawn directly from packed index batches |
 
 The generated header sizes the GL table for the resident mesh count.
@@ -100,6 +103,95 @@ Emit a clear, one `drawWorld3D`, then `drawMesh3D` instances and 2D HUD commands
 The host uses the first valid world and draws the later instances with that
 camera and depth buffer. Earlier 2D commands other than the clear are skipped.
 The software world fallback cannot draw transformed mesh instances.
+
+### Importing textured GLB models and animations
+
+The [North Gate II baker](../games/north-gate-n64/src/jvmMain/kotlin/northgate/BakeWorld.kt)
+uses the [Sunwing GLB](../games/north-gate-n64/assets/sunwing.glb) directly.
+The JVM samples the skeleton and converts images during the build. The
+console selects an integer mesh ID and draws a display list.
+
+To try this in an N64 3D project from Setup, copy the GLB to
+`assets/sunwing.glb`. In `build.gradle.kts`, replace the `args(...)` line
+in `bakeRoom` with the following. Declaring the input makes Gradle rebake
+after an art edit.
+
+```kotlin
+val glb = layout.projectDirectory.file("assets/sunwing.glb")
+inputs.file(glb)
+args(worldHeader.get().asFile.absolutePath, roomPack.get().asFile.absolutePath, glb.asFile.absolutePath)
+```
+
+In common code, import `com.kengine.three.MeshClip3D` and add a shared
+definition inside `object Room`. IDs 40 through 47 are free in the starter.
+
+```kotlin
+val FLIGHT = MeshClip3D(firstMeshId = 40, frameCount = 8, ticksPerFrame = 2)
+```
+
+In `src/jvmMain/kotlin/BakeRoom.kt`, import `com.kengine.n64.N64Glb`.
+Add these lines after creating `world` and before writing the header.
+
+```kotlin
+val model = N64Glb(File(args[2]), unitsPerMeter = 100.0)
+println(model.report())
+world.animation(Room.FLIGHT, model, "Flutter")
+```
+
+In `MainGame`, initialize `private var flightTick = 0`. Advance it once in
+`update` and reset it on Start. Place the draw at the end of the 3D branch
+after `drawObstacles(render, 1)` to preserve the starter tests' player and
+lift command positions.
+
+```kotlin
+// update
+flightTick = (flightTick + 1) % Room.FLIGHT.durationTicks
+
+// draw
+render.drawMesh3D(Room.FLIGHT.meshAt(flightTick), -96, 84, 180)
+```
+
+Run `./gradlew bakeRoom jvmTest` and `./build-n64.sh`. The butterfly
+hovers to the left of the starting point on N64. The Mac view stays a map.
+
+#### Timing and cost
+
+- `model.clips` lists source names and durations in seconds. An unnamed clip
+  uses `animation_0`, `animation_1`, etc. Choose unique names when exporting.
+- Loops sample the whole duration at equal intervals, leaving out the
+  repeated endpoint. With `loop = false`, the final frame samples the end
+  and holds. A one-frame clip samples time zero. For one particular pose
+  use `world.pose(48, model, "Flutter", seconds = 0.125)`. For static art
+  use `world.model(49, model)`.
+- Playback speed belongs to the game. Eight frames held for two updates
+  each give a 16-tick loop. For locomotion, pass `CharacterAnimation3D.ticks`
+  to `meshAt` to restart on motion changes. Keep movement clips in place
+  when the motor already supplies world movement. The baker preserves
+  root motion, the authored origin and Y-up axes across poses.
+- Reuse one `N64Glb` instance across clips and poses. They share triangle,
+  color and texture tables and the GL upload. Each frame adds a display
+  list slot and 10 bytes per textured vertex (6 for wholly flat models).
+  `model.report()` gives per-pose and shared sizes. `world.report()` counts
+  shared data once. Budget display lists and linker padding separately.
+
+#### Export settings
+
+Export a binary glTF 2.0 file with one embedded buffer, a default scene,
+triangle lists and embedded PNG or JPEG base color images. Use the following
+subset for the libdragon GL renderer.
+
+| Feature | Supported data |
+|---|---|
+| Geometry | Indexed or unindexed triangles, dense float positions, up to 65,536 vertices across the scene. Positions must fit signed 16-bit game units after scaling |
+| UVs | `TEXCOORD_0` as floats or normalized unsigned bytes or shorts. The top left is (0, 0). UVs use signed 16-bit values in units of 1/1024 |
+| Materials | Up to 32 used materials. Flat base color or a tinted base color texture with `OPAQUE` or `MASK`. Lighting, metallic, roughness and normal maps have no effect |
+| Textures | Nearest sampling, each axis rounded down to a power of two up to 32. RGBA5551, at most 2 KiB per texture. Repeat, mirrored repeat and clamp-to-edge wrap modes |
+| Nodes | Static matrices or translation, rotation and scale. Animated nodes use `LINEAR` or `STEP` keys, with shortest-arc quaternion interpolation for linear rotation |
+| Skinning | Up to four joints per vertex, `JOINTS_0`, `WEIGHTS_0`, optional inverse bind matrices. Put the joints in the selected scene |
+
+Bake UV transforms and vertex colors into the source assets. Disable
+compression, sparse accessors, morph targets and blended transparency.
+Resample cubic animation curves on export. Collision stays in game code.
 
 ### Character movement and camera
 

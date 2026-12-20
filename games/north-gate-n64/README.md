@@ -1,7 +1,8 @@
 # North Gate II
 
 Two small rooms show how to build a third-person N64 platformer with common
-Kotlin and the libdragon host. All art is procedural. Start with the
+Kotlin and the libdragon host. Look left at spawn for Sunwing, a textured
+butterfly with a three-joint skeleton. Start with the
 [Setup room](../../kengine-setup/README.md#play-the-3d-room) for a smaller project.
 
 ## Run it
@@ -49,6 +50,19 @@ The right edge shows character and lift height.
   disappears until the sight line clears. Its collision stays active.
   The four pickup bits survive a room change and reset on Start.
 
+## Reuse the animated model
+
+The [GLB walkthrough](../../docs/NINTENDO_64.md#importing-textured-glb-models-and-animations)
+shows how to add [Sunwing](assets/sunwing.glb) to a generated project.
+`Art.FLIGHT` reserves eight IDs. The JVM samples the named `Flutter` animation
+and shares a single 32×32 masked texture across the poses. The game changes
+pose every two ticks and positions the butterfly above each south path.
+
+The checked-in GLB is all the build needs. To change the original pixel art,
+joint pivots or keyframes, edit [sunwing.py](tools/sunwing.py) and run
+`python3 games/north-gate-n64/tools/sunwing.py` from the repository root.
+The generator uses only the Python standard library.
+
 ## Repeat the route
 
 ```sh
@@ -62,4 +76,4 @@ The [replay](src/commonMain/kotlin/northgate/GateReplay.kt) uses a separate
 FAIL stays visible if any checkpoint fails. In ares watch for a zero
 after the command count's plus sign, two more room loads each lap and
 stable heap use after warm-up. The host tests also check that the route
-draws all 20 resident meshes and that both views agree on player position.
+draws all 28 resident meshes and that both views agree on player position.

@@ -124,7 +124,9 @@ and the current motion to art. The room's map and 3D view sample the same
 pose. Extra draws never advance the animation.
 
 Use `N64World.room` for streamed opaque scenery and `N64World.mesh` for
-resident props. The [host](../kengine-n64/src/main/c/kengine_n64_rooms.h)
+resident procedural props. The [JVM GLB importer](NINTENDO_64.md#importing-textured-glb-models-and-animations)
+bakes textured models and named animations into the same resident table.
+Share a `MeshClip3D` definition between the baker and gameplay code. The [host](../kengine-n64/src/main/c/kengine_n64_rooms.h)
 reuses one room buffer and submits its color batches directly. The baker
 sizes the resident table for up to 64 shared meshes. See [packing and lifetime](NINTENDO_64.md#streaming-rooms-and-keeping-shared-meshes).
 

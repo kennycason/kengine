@@ -31,8 +31,9 @@ looping test cycles through 20 room IDs using two layouts. It also covers
 jumping onto a moving platform, turning the camera through both limits,
 riding through reversals and stepping off.
 [North Gate II](../games/north-gate-n64/README.md) adds a separate replay
-for the bridge, cave, low ceilings, lift and return trip. It exercises 20
-resident meshes across two streamed rooms. Next measure transition time
+for the bridge, cave, low ceilings, lift and return trip. It exercises 28
+resident meshes across two streamed rooms, including eight poses from
+[a textured GLB](NINTENDO_64.md#importing-textured-glb-models-and-animations). Next measure transition time
 with larger rooms. See the [3D boundary](ARCHITECTURE.md#sharing-3d-gameplay).
 
 ## 1. Make installation reliable

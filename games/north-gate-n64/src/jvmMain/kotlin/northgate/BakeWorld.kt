@@ -1,5 +1,6 @@
 package northgate
 
+import com.kengine.n64.N64Glb
 import com.kengine.n64.N64World
 import com.kengine.n64.N64World.Mesh
 import com.kengine.n64.N64World.Point
@@ -37,6 +38,9 @@ fun main(args: Array<String>) {
         for (i in rim.indices) triangle(INK, vertex(i), vertex((i + 1) % rim.size), Point(0, 0, 0))
     }
     world.mesh(Art.LIFT) { lift() }
+    val sunwing = N64Glb(File(args[2]), unitsPerMeter = 100.0)
+    world.animation(Art.FLIGHT, sunwing, "Flutter")
+    println("Sunwing: ${sunwing.report()}")
     println(world.report())
     val header = File(args[0])
     header.parentFile.mkdirs()

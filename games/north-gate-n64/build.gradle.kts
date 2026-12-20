@@ -27,8 +27,10 @@ val bakeWorld = tasks.register<JavaExec>("bakeWorld") {
     group = "n64"
     classpath(jvmMain.output.allOutputs, jvmMain.runtimeDependencyFiles)
     mainClass.set("northgate.BakeWorldKt")
+    val sunwing = layout.projectDirectory.file("assets/sunwing.glb")
+    inputs.file(sunwing)
     outputs.files(header, pack)
-    args(header.get().asFile.absolutePath, pack.get().asFile.absolutePath)
+    args(header.get().asFile.absolutePath, pack.get().asFile.absolutePath, sunwing.asFile.absolutePath)
 }
 
 val replay = providers.gradleProperty("northGate.replay").orNull == "true"
