@@ -1,14 +1,9 @@
 object KengineHostTarget {
-    val name: String = when {
-        PlatformConfig.isMacOS && System.getProperty("os.arch") == "aarch64" -> "macosArm64"
-        PlatformConfig.isMacOS -> "macosX64"
-        PlatformConfig.isLinux && System.getProperty("os.arch") == "aarch64" -> "linuxArm64"
-        PlatformConfig.isLinux -> "linuxX64"
-        PlatformConfig.isWindows -> "mingwX64"
-        else -> throw IllegalStateException("Host OS [${PlatformConfig.hostOs}] is not supported in Kotlin/Native.")
-    }
+    // Kept under the existing name to avoid churn in build scripts. It is the
+    // requested build target, which may differ from the machine running Gradle.
+    val name: String get() = KengineBuildTarget.name
 
-    val taskSuffix: String = name.replaceFirstChar { it.uppercase() }
+    val taskSuffix: String get() = name.replaceFirstChar { it.uppercase() }
 
     fun binPath(vararg parts: String): String =
         listOf("bin", name, *parts).joinToString("/")
