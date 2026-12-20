@@ -78,8 +78,13 @@ internal class Canvas(private val game: GameContext) {
     fun draw(window: SetupWindow) = with(window) {
         game.sdl.fillScreen(0xf6f8fcffu)
         landscape()
-        label.text("Portable 2D", 32, 490, mint)
-        regular.text("macOS   /   JVM tests" + if (n64) "   /   N64" else "", 32, 522, paper)
+        label.text(starter.label, 32, 490, mint)
+        val console = when {
+            n64 -> "   /   N64"
+            project.switch -> "   /   Switch"
+            else -> ""
+        }
+        regular.text("macOS   /   JVM tests$console", 32, 522, paper)
         mono.text(mono.fit("${project.slug}/", 256), 32, 557, 0xb3bce1ffu)
 
         fun Box.hover() = contains(window.x, window.y)
@@ -95,8 +100,19 @@ internal class Canvas(private val game: GameContext) {
         }
         val destination = created
         if (destination == null) {
-            heading.text("New project", 368, 37)
-            regular.text("Start with a playable game and a test for its first frame.", 368, 80, muted)
+            heading.text("New project", 368, 14)
+            fun Box.template(name: String, selected: Boolean) {
+                fill(if (selected) accent else if (hover()) 0xd9deefffu else 0xe6eaf6ffu)
+                small.text(name, x + (width - small.measureTextWidth(name)) / 2, y + 10, if (selected) paper else accent)
+            }
+            for ((option, box) in starterBoxes) {
+                val name = when (option) {
+                    Starter.ROOM -> "N64 3D"
+                    Starter.SWITCH -> "Switch"
+                    else -> option.label
+                }
+                box.template(name, option == starter)
+            }
             input(titleBox, "Game title", title, focus === title)
             input(packageBox, "Kotlin package", namespace, focus === namespace)
             label.text("Parent folder", 368, 284)
@@ -105,12 +121,21 @@ internal class Canvas(private val game: GameContext) {
             mono.text(mono.fit(directory, 348), textX, 322)
             label.text("Browse...", 758, 322, accent)
 
-            n64Box.fill(if (n64) 0xe7e9ffffu else 0xe9edf5ffu)
-            label.text("Add Nintendo 64 support", 384, 397)
-            small.text(if (n64) hint else "You can run the macOS game without the console toolchain.", 384, 425, muted)
-            val toggle = Box(784, 398, 48, 26)
-            toggle.fill(if (n64) accent else 0x69758bffu)
-            Box(if (n64) 809 else 788, 402, 19, 18).fill(paper)
+            n64Box.fill(if (project.console != null) 0xe7e9ffffu else 0xe9edf5ffu)
+            val detail = when (starter) {
+                Starter.PORTABLE -> "Add Nintendo 64 support"
+                Starter.ROOM -> "3D on N64, overhead map on Mac"
+                Starter.SWITCH -> "Nintendo Switch homebrew with Mac preview"
+                Starter.DESKTOP_2D -> "Desktop 2D  /  SDL renderer"
+                Starter.DESKTOP_3D -> "Desktop 3D  /  SDL GPU"
+            }
+            label.text(detail, 384, 397)
+            small.text(small.fit(hint, 448), 384, 425, muted)
+            if (starter == Starter.PORTABLE) {
+                val toggle = Box(784, 398, 48, 26)
+                toggle.fill(if (n64) accent else 0x69758bffu)
+                Box(if (n64) 809 else 788, 402, 19, 18).fill(paper)
+            }
 
             val issue = error ?: project.problem()
             if (issue != null) small.text(small.fit(issue, 480), 368, 475, 0xb12643ffu)
@@ -127,8 +152,14 @@ internal class Canvas(private val game: GameContext) {
                 small.text(if (copied == this) "Copied" else "Copy", 785, this.y + 17, accent)
             }
             copyMac.command(macCommand)
-            if (n64) copyN64.command(romCommand)
-            regular.text("Edit MainGame.kt to change how the square moves.", 368, 410, muted)
+            if (project.console != null) copyConsole.command(romCommand)
+            val tip = when (starter) {
+                Starter.ROOM -> "Explore the map on Mac. Open the 3D ROM in ares."
+                Starter.PORTABLE -> "Edit MainGame.kt to change how the square moves."
+                Starter.SWITCH -> "Collect the stars. Find the NRO under build/switch."
+                else -> "Collect the stars with WASD. Press Space to reset."
+            }
+            regular.text(tip, 368, 410, muted)
             another.action("New project", primary = false)
             finder.action("Show in Finder")
         }

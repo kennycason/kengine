@@ -42,6 +42,10 @@ int kengine_n64_vsnprintf_o64(char* destination, size_t capacity,
 #include "kengine_n64_world_mesh.h"
 #endif
 
+#if defined(KENGINE_ROOM_BYTES) != defined(KENGINE_N64_ROOM_PACK)
+#error "Supply worldRoomPack and its matching generated worldMeshHeader together"
+#endif
+
 #define FB_WIDTH 320
 #define FB_HEIGHT 240
 
@@ -426,9 +430,7 @@ static uint32_t kengine_rgba_to_color(int rgba) {
     return graphics_make_color(r, g, b, a);
 }
 
-static void draw_rect(surface_t* disp, int x, int y, int width, int height, int color) {
-    uint32_t c = kengine_rgba_to_color(color);
-
+static void draw_clipped_box(surface_t* disp, int x, int y, int width, int height, uint32_t c) {
     int x0 = x < 0 ? 0 : x;
     int y0 = y < 0 ? 0 : y;
     int x1 = x + width;
@@ -439,6 +441,10 @@ static void draw_rect(surface_t* disp, int x, int y, int width, int height, int 
     if (x0 >= x1 || y0 >= y1) return;
 
     graphics_draw_box(disp, x0, y0, x1 - x0, y1 - y0, c);
+}
+
+static void draw_rect(surface_t* disp, int x, int y, int width, int height, int color) {
+    draw_clipped_box(disp, x, y, width, height, kengine_rgba_to_color(color));
 }
 
 #if KENGINE_N64_USE_RDPQ_RENDER
@@ -724,7 +730,7 @@ static void draw_text(surface_t* disp, const char* text, int x, int y, uint32_t 
                             graphics_draw_pixel(disp, px, py, color);
                         }
                     } else {
-                        graphics_draw_box(disp, px, py, scale, scale, color);
+                        draw_clipped_box(disp, px, py, scale, scale, color);
                     }
                 }
             }
@@ -744,8 +750,10 @@ typedef struct {
     int total_us;
 } KengineFrameTiming;
 
-static int ticks_to_us(long long ticks) {
-    return (int)TIMER_MICROS_LL(ticks);
+/* A phase spans less than one hardware counter wrap. Keep only the low
+ * 32 bits across O32 Kotlin calls and compute the wrap-safe difference. */
+static int elapsed_us(uint32_t start, uint32_t end) {
+    return TIMER_MICROS(TICKS_DISTANCE(start, end));
 }
 
 static int us_to_ms_rounded(int us) {
@@ -806,6 +814,10 @@ typedef struct {
 
 static KengineWorldGlResources w3d_gl_resources[WORLD3D_GL_MAX_MESHES];
 static int w3d_gl_resource_count = 0;
+static int w3d_gl_dropped = 0;
+#ifdef KENGINE_N64_ROOM_PACK
+#include "kengine_n64_rooms.h"
+#endif
 static int w3d_gl_projection_set = 0;
 static int w3d_gl_projection_distance = -1;
 
@@ -1093,9 +1105,12 @@ static void w3d_gl_draw_mesh(
     int pitch,
     int scale
 ) {
-    if (!mesh || scale <= 0) return;
-    KengineWorldGlResources* resources = w3d_gl_get_resources(mesh);
-    if (!resources) return;
+    if (scale <= 0) return;
+    KengineWorldGlResources* resources = mesh ? w3d_gl_get_resources(mesh) : NULL;
+    if (!resources) {
+        ++w3d_gl_dropped;
+        return;
+    }
 
     w3d_gl_init_textures(resources);
     w3d_gl_prepare_mesh_list(resources);
@@ -1120,6 +1135,40 @@ static void w3d_gl_draw_mesh(
     }
     glPopMatrix();
 }
+
+#ifdef KENGINE_N64_ROOM_PACK
+/* Submit the baked index runs directly. A streamed room never acquires a GL
+ * list or texture slot, so replacing its buffer cannot leave a dangling list. */
+static void w3d_gl_draw_room(void) {
+    glPushMatrix();
+    glScalef(WORLD3D_GL_PACKED_VERTEX_SCALE, WORLD3D_GL_PACKED_VERTEX_SCALE, WORLD3D_GL_PACKED_VERTEX_SCALE);
+    glDisable(GL_ALPHA_TEST);
+    glDisable(GL_BLEND);
+    glDisable(GL_TEXTURE_2D);
+    glDepthFunc(GL_LESS);
+    glDepthMask(GL_TRUE);
+    glEnableClientState(GL_VERTEX_ARRAY);
+    glVertexHalfFixedPrecisionN64(WORLD3D_GL_VERTEX_PRECISION);
+    glVertexPointer(3, GL_HALF_FIXED_N64, 6, active_room.vertices);
+
+    const uint16_t* indices = active_room.indices;
+    for (int i = 0; i < active_room.run_count; ++i) {
+        int count = active_room.runs[i * 2];
+        int color = active_room.runs[i * 2 + 1];
+        glColor4f((color & 255) / 255.0f, ((color >> 8) & 255) / 255.0f,
+                  ((color >> 16) & 255) / 255.0f, 1.0f);
+        while (count > 0) {
+            int limit = WORLD3D_GL_INDEX_BATCH_TRIANGLES * 3;
+            int batch = count < limit ? count : limit;
+            glDrawElements(GL_TRIANGLES, batch, GL_UNSIGNED_SHORT, indices);
+            indices += batch;
+            count -= batch;
+        }
+    }
+    glDisableClientState(GL_VERTEX_ARRAY);
+    glPopMatrix();
+}
+#endif
 
 static void w3d_gl_end_scene(void) {
     gl_context_end();
@@ -1272,7 +1321,16 @@ static void draw_perf_overlay(
         heap_used_k,
         heap_total_k
     );
+#ifdef KENGINE_N64_ROOM_PACK
+    size_t used = strlen(buf);
+    snprintf(buf + used, sizeof(buf) - used, " L=%u", room_loads);
+#endif
     draw_perf_overlay_line(disp, buf, 1, color);
+#if defined(KENGINE_N64_USE_GL) && defined(KENGINE_N64_WORLD_MESH)
+    if (w3d_gl_dropped) {
+        draw_perf_overlay_line(disp, "WORLD OR MESH UNAVAILABLE", 2, graphics_make_color(255, 100, 80, 255));
+    }
+#endif
 }
 
 static void draw_vertical_gradient(surface_t* disp, int top_color, int bottom_color, int pulse) {
@@ -1371,9 +1429,6 @@ static void draw_sprite(surface_t* disp, int sprite_id, int x, int y, int width,
     }
 }
 #endif
-
-static int g_render_commands[KENGINE_RENDER_MAX_COMMANDS * KENGINE_RENDER_FIELD_COUNT];
-static int g_audio_commands[KENGINE_AUDIO_MAX_COMMANDS * KENGINE_AUDIO_FIELD_COUNT];
 
 static int translate_input(joypad_inputs_t inputs, joypad_buttons_t held, joypad_buttons_t pressed) {
     uint32_t mask = 0;
@@ -1505,7 +1560,7 @@ static void execute_render_commands(
 #endif
 #ifndef KENGINE_N64_C_ONLY
                 const char* text = (const char*)kengine_n64_kotlin_kengineN64RuntimeCommandText(i);
-                int scale = param > 0 ? param : 1;
+                int scale = w > 0 ? w : 1;
                 draw_text_rgba(disp, text, x, y, color, scale);
                 kengine_n64_kotlin_DisposeString(text);
 #endif
@@ -1606,7 +1661,11 @@ int main(void) {
 #else
 
 static void kotlin_runtime_start(void) {
-    kengine_n64_kotlin_kengineN64RuntimeStart();
+#if defined(KENGINE_N64_USE_GL) && defined(KENGINE_N64_WORLD_MESH)
+    kengine_n64_kotlin_kengineN64RuntimeStart(1);
+#else
+    kengine_n64_kotlin_kengineN64RuntimeStart(0);
+#endif
 }
 
 static int kotlin_runtime_step(
@@ -1621,14 +1680,6 @@ static int kotlin_runtime_step(
     );
 }
 
-static int kotlin_copy_commands(int* destination, int max_commands) {
-    return kengine_n64_kotlin_kengineN64RuntimeCopyCommands(destination, max_commands);
-}
-
-static int kotlin_copy_audio_commands(int* destination, int max_commands) {
-    return kengine_n64_kotlin_kengineN64RuntimeCopyAudioCommands(destination, max_commands);
-}
-
 int main(void) {
     display_init(RESOLUTION_320x240, DEPTH_16_BPP, 3, GAMMA_NONE, FILTERS_RESAMPLE);
 #if KENGINE_N64_USE_RDPQ_RENDER || defined(KENGINE_N64_USE_GL)
@@ -1637,6 +1688,9 @@ int main(void) {
 #ifdef KENGINE_N64_USE_GL
     gl_init();
     w3d_gl_setup_projection(200);
+#endif
+#ifdef KENGINE_N64_ROOM_PACK
+    init_rooms();
 #endif
     joypad_init();
     timer_init();
@@ -1648,13 +1702,17 @@ int main(void) {
 
     disable_interrupts();
     kotlin_runtime_start();
+    /* Kotlin pins both transfer buffers for this runtime session. */
+    int* render_commands = kengine_n64_kotlin_kengineN64RuntimeRenderBuffer();
+    int* audio_commands = kengine_n64_kotlin_kengineN64RuntimeAudioBuffer();
     enable_interrupts();
+    if (!render_commands || !audio_commands) return 1;
 
     int frame = 0;
 
     while (1) {
         surface_t* disp = display_get();
-        long long work_start = timer_ticks();
+        uint32_t work_start = TICKS_READ();
         KengineFrameTiming timing;
         memset(&timing, 0, sizeof(timing));
 
@@ -1664,20 +1722,20 @@ int main(void) {
         joypad_buttons_t pressed = joypad_get_buttons_pressed(JOYPAD_PORT_1);
         int input_mask = translate_input(inputs, held, pressed);
 
-        long long phase_start = timer_ticks();
+        uint32_t phase_start = TICKS_READ();
         int step_count = kotlin_runtime_step(frame, input_mask);
         int render_count = 0;
         int render_dropped = 0;
         int audio_count = 0;
         int audio_dropped = 0;
         if (step_count >= 0) {
-            render_count = kotlin_copy_commands(g_render_commands, KENGINE_RENDER_MAX_COMMANDS);
+            render_count = kengine_n64_kotlin_kengineN64RuntimeCopyCommands(KENGINE_RENDER_MAX_COMMANDS);
             render_dropped = kengine_n64_kotlin_kengineN64RuntimeDroppedRenderCommands();
-            audio_count = kotlin_copy_audio_commands(g_audio_commands, KENGINE_AUDIO_MAX_COMMANDS);
+            audio_count = kengine_n64_kotlin_kengineN64RuntimeCopyAudioCommands(KENGINE_AUDIO_MAX_COMMANDS);
             audio_dropped = kengine_n64_kotlin_kengineN64RuntimeDroppedAudioCommands();
         }
-        long long phase_end = timer_ticks();
-        timing.kotlin_us = ticks_to_us(phase_end - phase_start);
+        uint32_t phase_end = TICKS_READ();
+        timing.kotlin_us = elapsed_us(phase_start, phase_end);
 
         phase_start = phase_end;
 
@@ -1689,11 +1747,12 @@ int main(void) {
          * clear so it cannot erase the completed world frame.
          */
         {
+            w3d_gl_dropped = 0;
             int gl_rendered = 0;
             int world_command_index = -1;
             int clear_color = (int)0xFFFC945Cu;
             for (int ci = 0; ci < render_count && !gl_rendered; ci++) {
-                int* cmd = &g_render_commands[ci * KENGINE_RENDER_FIELD_COUNT];
+                int* cmd = &render_commands[ci * KENGINE_RENDER_FIELD_COUNT];
                 int command_type = cmd[KENGINE_RENDER_FIELD_TYPE];
                 if (command_type == KENGINE_RENDER_CLEAR) {
                     clear_color = cmd[KENGINE_RENDER_FIELD_COLOR];
@@ -1706,16 +1765,25 @@ int main(void) {
                     int mesh_id = cmd[KENGINE_RENDER_FIELD_COLOR2];
                     int proj_dist = cmd[KENGINE_RENDER_FIELD_PARAM];
                     const KengineWorldMesh* mesh = kengine_find_world_mesh(mesh_id);
-                    if (mesh) {
+                    bool ready = mesh != NULL;
+#ifdef KENGINE_N64_ROOM_PACK
+                    if (!ready) ready = load_room(mesh_id);
+#endif
+                    if (!ready) {
+                        ++w3d_gl_dropped;
+                    } else {
                         w3d_gl_begin_scene(
                             disp,
                             cam_x, cam_y, cam_z,
                             cam_yaw, cam_pitch,
                             proj_dist, clear_color
                         );
-                        w3d_gl_draw_mesh(mesh, 0, 0, 0, 0, 0, 1000);
+                        if (mesh) w3d_gl_draw_mesh(mesh, 0, 0, 0, 0, 0, 1000);
+#ifdef KENGINE_N64_ROOM_PACK
+                        else w3d_gl_draw_room();
+#endif
                         for (int mi = ci + 1; mi < render_count; mi++) {
-                            int* mesh_cmd = &g_render_commands[
+                            int* mesh_cmd = &render_commands[
                                 mi * KENGINE_RENDER_FIELD_COUNT
                             ];
                             if (mesh_cmd[KENGINE_RENDER_FIELD_TYPE] !=
@@ -1742,35 +1810,35 @@ int main(void) {
             }
             if (gl_rendered) {
                 execute_render_commands(
-                    disp, g_render_commands,
+                    disp, render_commands,
                     world_command_index + 1, render_count,
                     true, true
                 );
             } else {
                 execute_render_commands(
-                    disp, g_render_commands,
+                    disp, render_commands,
                     0, render_count,
                     false, false
                 );
             }
 
-            phase_end = timer_ticks();
-            timing.render_us = ticks_to_us(phase_end - phase_start);
-            timing.total_us = ticks_to_us(timer_ticks() - work_start);
-            draw_perf_overlay(disp, frame, step_count, render_count, render_dropped,
+            phase_end = TICKS_READ();
+            timing.render_us = elapsed_us(phase_start, phase_end);
+            timing.total_us = elapsed_us(work_start, TICKS_READ());
+            draw_perf_overlay(disp, frame, step_count, render_count, render_dropped + w3d_gl_dropped,
                               audio_count, audio_dropped, timing);
             display_show(disp);
         }
 #else
         execute_render_commands(
-            disp, g_render_commands,
+            disp, render_commands,
             0, render_count,
             false, false
         );
-        phase_end = timer_ticks();
-        timing.render_us = ticks_to_us(phase_end - phase_start);
+        phase_end = TICKS_READ();
+        timing.render_us = elapsed_us(phase_start, phase_end);
 
-        timing.total_us = ticks_to_us(timer_ticks() - work_start);
+        timing.total_us = elapsed_us(work_start, TICKS_READ());
         draw_perf_overlay(disp, frame, step_count, render_count, render_dropped,
                           audio_count, audio_dropped, timing);
         display_show(disp);
@@ -1779,7 +1847,7 @@ int main(void) {
         phase_start = phase_end;
 #ifdef KENGINE_N64_SOUND_ASSETS
         if (audio_count > 0) {
-            execute_audio_commands(g_audio_commands, audio_count);
+            execute_audio_commands(audio_commands, audio_count);
         }
 #endif
         frame++;

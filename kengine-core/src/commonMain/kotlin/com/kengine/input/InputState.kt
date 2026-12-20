@@ -8,7 +8,7 @@ class InputState(initialMask: Int = 0) {
     var leftStickX: Int = 0
         private set
 
-    /** Normalized vertical position of the primary stick in [-1000, 1000]. */
+    /** Normalized vertical position in [-1000, 1000]. Positive means up / forward. */
     var leftStickY: Int = 0
         private set
 

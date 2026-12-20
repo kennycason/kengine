@@ -12,12 +12,25 @@ class RenderContext(commandCapacity: Int = 128) {
     val commandCount: Int
         get() = commands.count
 
-    val droppedCommandCount: Int
-        get() = commands.dropped
+    /** Whether this frame accepts baked worlds and mesh instances. */
+    var supportsWorld3D: Boolean = true
+        private set
 
-    fun beginFrame(width: Int, height: Int) {
+    /** Subset of droppedCommandCount rejected by the host before buffering. */
+    var unsupportedCommandCount: Int = 0
+        private set
+
+    val droppedCommandCount: Int
+        get() = commands.dropped + unsupportedCommandCount
+
+    // Unrestricted by default for existing recorders and command buffer tests.
+    fun beginFrame(width: Int, height: Int) = beginFrame(width, height, supportsWorld3D = true)
+
+    fun beginFrame(width: Int, height: Int, supportsWorld3D: Boolean) {
         this.width = width.coerceAtLeast(1)
         this.height = height.coerceAtLeast(1)
+        this.supportsWorld3D = supportsWorld3D
+        unsupportedCommandCount = 0
         commands.reset()
     }
 
@@ -66,6 +79,10 @@ class RenderContext(commandCapacity: Int = 128) {
         cameraPitch: Int,
         projectionDistance: Int = 200
     ) {
+        if (!supportsWorld3D) {
+            unsupportedCommandCount++
+            return
+        }
         commands.drawWorld3D(meshId, cameraX, cameraY, cameraZ, cameraYaw, cameraPitch, projectionDistance)
     }
 
@@ -79,6 +96,10 @@ class RenderContext(commandCapacity: Int = 128) {
         pitch: Int = 0,
         scale: Int = 1000
     ) {
+        if (!supportsWorld3D) {
+            unsupportedCommandCount++
+            return
+        }
         commands.drawMesh3D(meshId, x, y, z, yaw, pitch, scale)
     }
 

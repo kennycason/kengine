@@ -22,9 +22,13 @@ also built a 352 KiB N64 ROM from a folder outside Kengine.
 | 4 | Make 3D capability and resource lifetime explicit | On each supported GPU backend, the viewer can open a scene, change models, resize and close without losing resources |
 | Later | Repair Windows setup and the published dependency graph | A clean consumer links against a temporary Maven repository with no Kengine source checkout or credential requirement |
 
-The first step now works with the local checkout. The next test for a second
-game is a small room with a slope, a doorway and a return trip. See the
-[3D boundary](ARCHITECTURE.md#sharing-3d-gameplay) for what to compare.
+**Progress since the review.** Setup now has five standalone starters.
+The [room test](../kengine-setup/templates/room/FirstFrameTest.kt) replays a
+jump, slope, doorway, pickup and return trip on the overhead and 3D paths.
+The [asset builder](../kengine-core/src/jvmMain/kotlin/com/kengine/n64/N64World.kt)
+streams opaque rooms from DragonFS and keeps shared meshes resident. The
+looping test cycles through 20 room IDs using two layouts. Next measure
+transition time with larger rooms and test a moving support. See the [3D boundary](ARCHITECTURE.md#sharing-3d-gameplay).
 
 ## 1. Make installation reliable
 
@@ -104,10 +108,11 @@ the game, tests and thin launchers. Avoid copying compiler and packaging logic
 into every new game.
 
 The [Mac app and CLI](../kengine-setup/README.md) now share a generator.
-Its portable 2D starter uses procedural geometry, a JVM command test, a Mac
-launcher and an optional N64 build script. The [verification script](../kengine-setup/verify.sh)
-tests generation and the resulting game together. The UI checks the local
-N64 configuration and compiler paths. Further work could include the following.
+Portable 2D includes an optional N64 build script. N64 3D adds a JVM mesh
+baker and overhead map. Switch and both desktop starters share a star game
+with three renderers. The [verification script](../kengine-setup/verify.sh)
+tests all five projects and offers ROM, NRO and Metal checks. The UI checks
+local console target settings and compiler paths. Further work could include the following.
 
 - **Doctor** — check JDK, host/target, SDL headers and libraries, optional module
   dependencies and shader formats. For requested consoles check the actual fork
@@ -118,9 +123,8 @@ N64 configuration and compiler paths. Further work could include the following.
   `linux_arm64` without target overrides. Check for `n64_mips32` and
   `switch_arm64` explicitly. Report inconsistent host selectors too.
   `KengineBuildTarget` still accepts `macosX64` although Kotlin 2.5 removed it.
-- **Templates** — a GPU 3D template once the requested shader set is available,
-  Switch 2D and a small N64 room with a baked mesh. Reject combinations that
-  would silently lose commands.
+- **Templates** — Switch 2D and a GPU 3D template once the requested shader
+  set is available. Reject combinations that would silently lose commands.
 
 ## 3. Strengthen the portable game loop
 
@@ -129,18 +133,17 @@ interface. [Boxxle](../games/boxxle-n64/src/commonMain/kotlin/boxxle/BoxxleN64Ga
 already handles a platform difference with one delegated class. The useful
 abstraction is a tested host contract.
 
-| Observed at this revision | Next change and test |
+| Implemented since the review | Next test |
 |---|---|
-| `InputState` supports normalized stick values. Desktop samples axes but sets digital directions only. Switch decodes buttons. N64 writes both axes, with positive Y forward | Define axis orientation and dead zones once. Replay neutral, half, full, diagonal and disconnect samples. Preserve button aliases and existing digital behavior |
-| Core encodes text scale in `FIELD_WIDTH`. SDL and Switch read width. The N64 text case reads `param`, currently zero, and falls back to 1 | Fix the N64 decoder and test a scale-3 glyph in the host. The existing core test checks only the producer |
-| Render codes 8 and 9 are implemented together on the N64 GL path. The SDL portable renderer and Switch do not draw them | Declare per-host features and validate a game's required features at startup. Add debug counters for ignored commands |
-| Portable games keep their own previous masks. The N64 host advances exactly once per displayed loop | Add an optional reusable input history and fixed-step driver. Record tick, mask and both axes. Cap catch-up, consume edges once, deliver audio events for every tick and draw once |
-| Render/audio buffers count drops. Limits vary by host | Add a headless frame driver and golden cases for order, clipping, text, sprite frames, audio, storage and overflow. Compare state plus all relevant command fields, counts and text |
+| SDL and N64 expose both stick axes, positive Y forward. `InputTrace` records normalized values and buttons | Check controller dead zones and disconnects on hardware. Switch still supplies buttons |
+| All three text decoders read scale from `FIELD_WIDTH`. N64 clips scaled pixels at the screen edge | Compare glyph pixels at multiple scales on each host |
+| `RenderContext.supportsWorld3D` gates world and mesh commands. Rejections count as drops | Expose the N64 host’s missing-mesh and cache diagnostics in automated tests |
+| The headless driver supports one tick per step and an optional fixed-step clock with bounded catch-up | Test opting into the clock on a live host, including short button taps between ticks. Preserve the existing default cadence |
+| Replay tests compare command fields, text, storage, audio events and drops | Extend coverage to host output, including sprite tint and clipping |
 
-Use a replay where the same simulation runs under 30, 60 and irregular render
-cadences. Make the simulation rate a game choice. Preserve the current default
-so a frame-based game does not change speed on upgrade. The [N64 study](N64_PERFORMANCE.md)
-shows why an input trace is also useful before changing a renderer.
+The [portable frame contract](ARCHITECTURE.md#portable-frame-contract) includes
+a replay example. The [N64 study](N64_PERFORMANCE.md#4-frame-time-and-memory-on-target)
+records a command-copy allocation problem uncovered during repeated room visits.
 
 ## 4. Desktop 2D, 3D and supporting systems
 
@@ -176,4 +179,12 @@ The standalone smoke test checks startup, command submission and shutdown.
 I also unpacked the starter outside the checkout in a path containing spaces,
 ran the JVM test, linked and ran the desktop smoke test, and verified the
 N64 output size, big-endian header and title. The ROM was built with a cached
-SDK. GPU output, controller feel and console execution remain unverified.
+SDK. GPU output, controller feel and console execution were outside that review.
+
+The follow-up room check used keyboard input on Apple Silicon and a scripted
+route in ares v148. Both reached the pickup and returned home. The
+[replay instructions](../kengine-setup/README.md#verify-changes) describe how
+to repeat the emulator check. The [streaming follow-up](N64_PERFORMANCE.md#streamed-room-test)
+reached 39 room loads across 20 IDs in ares. The three new Mac previews
+rendered, accepted keyboard input and collected a star. The Switch build
+produced an NRO with the expected header. Physical console tests remain open.

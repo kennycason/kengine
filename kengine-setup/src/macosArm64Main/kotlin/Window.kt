@@ -53,13 +53,16 @@ internal data class Box(val x: Int, val y: Int, val width: Int, val height: Int 
     fun contains(mx: Int, my: Int) = mx in x until x + width && my in y until y + height
 }
 
+internal val starterBoxes = Starter.entries.mapIndexed { i, starter ->
+    starter to Box(368 + 97 * i, 61, 92, 36)
+}
 internal val titleBox = Box(368, 135, 480)
 internal val packageBox = Box(368, 222, 480)
 internal val folderBox = Box(368, 309, 480)
 internal val n64Box = Box(368, 382, 480, 78)
 internal val submitBox = Box(368, 510, 480, 50)
 internal val copyMac = Box(368, 262, 480, 52)
-internal val copyN64 = Box(368, 326, 480, 52)
+internal val copyConsole = Box(368, 326, 480, 52)
 internal val another = Box(368, 510, 188, 50)
 internal val finder = Box(568, 510, 280, 50)
 
@@ -69,16 +72,26 @@ internal class SetupWindow(private val context: GameContext, private val checkou
         private set
     var focus: TextField? = title
     var directory = checkout.parent
-    var n64 = true
-    val project get() = Project(title.text, namespace.text, n64)
-    val hint = checkout.n64Hint()
+    private var portableN64 = true
+    var starter = Starter.PORTABLE
+    val n64 get() = starter == Starter.ROOM || (starter == Starter.PORTABLE && portableN64)
+    val project get() = Project(title.text, namespace.text, starter, n64)
+    private val n64Hint = checkout.compilerHint("n64")
+    private val switchHint = checkout.compilerHint("switch")
+    val hint get() = when {
+        n64 -> n64Hint
+        starter == Starter.SWITCH -> switchHint
+        starter == Starter.DESKTOP_3D -> "Use Metal for a depth-tested scene with animated collectibles."
+        starter == Starter.DESKTOP_2D -> "Draw with Kengine geometry, keyboard input and a font."
+        else -> "You can run the macOS game without the console toolchain."
+    }
     var x = -1
     var y = -1
     var error: String? = null
     var created: String? = null
     var copied: Box? = null
     val macCommand = "./gradlew jvmTest runDebugExecutableMacosArm64"
-    val romCommand = "./build-n64.sh"
+    val romCommand get() = "./build-${project.console}.sh"
 
     init { title.selectAll() }
 
@@ -167,9 +180,9 @@ internal class SetupWindow(private val context: GameContext, private val checkou
                     copy(cd + macCommand)
                     copied = copyMac
                 }
-                n64 && copyN64.contains(mx, my) -> {
+                project.console != null && copyConsole.contains(mx, my) -> {
                     copy(cd + romCommand)
-                    copied = copyN64
+                    copied = copyConsole
                 }
             }
             return
@@ -182,10 +195,15 @@ internal class SetupWindow(private val context: GameContext, private val checkou
         focus?.let { field ->
             if (clicks > 1) field.selectAll() else field.move(canvas.indexAt(field, mx))
         }
+        val selection = starterBoxes.firstOrNull { it.second.contains(mx, my) }
         when {
+            selection != null -> {
+                starter = selection.first
+                error = null
+            }
             folderBox.contains(mx, my) -> pickDirectory()
-            n64Box.contains(mx, my) -> {
-                n64 = !n64
+            starter == Starter.PORTABLE && n64Box.contains(mx, my) -> {
+                portableN64 = !portableN64
                 error = null
             }
             submitBox.contains(mx, my) -> submit()

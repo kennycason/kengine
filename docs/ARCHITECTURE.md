@@ -7,7 +7,7 @@ Choose the entry point based on where the game will run.
 
 | Goal | Start here | Boundary |
 |---|---|---|
-| New project on Apple Silicon | [Kengine Setup](../kengine-setup/README.md) | A Kengine desktop app generates a separate Gradle root from First frame |
+| New project on Apple Silicon | [Kengine Setup](../kengine-setup/README.md) | Five starters share a standalone Gradle build, Mac launcher and JVM tests |
 | Desktop 2D with sprites, scenes or UI | [Hello World](../games/helloworld/src/nativeMain/kotlin/HelloWorldLauncher.kt) | `Game`, SDL renderer, contexts and hooks |
 | Portable 2D | [First frame](examples/first-frame/README.md), [Boxxle core](../games/boxxle-core/), [desktop launcher](../games/boxxle-desktop/src/nativeMain/kotlin/BoxxleLauncher.kt) | `PortableGame` in common Kotlin, separate host for input and presentation |
 | Desktop 3D | [GPU demo](../games/kengine-3d-demos/src/nativeMain/kotlin/Kengine3dDemosLauncher.kt), [viewer](../kengine-3d-model-viewer/README.md) | `RenderBackend.SDL_GPU_3D`, `GpuContext`, GPU resources |
@@ -18,23 +18,25 @@ Choose the entry point based on where the game will run.
 
 [PortableGame](../kengine-core/src/commonMain/kotlin/com/kengine/PortableGame.kt)
 owns game state. The host attaches storage and reuses input and command buffers.
-For a headless test, use the same ordering as the host.
+For a headless test, [PortableFrameDriver](../kengine-core/src/commonMain/kotlin/com/kengine/PortableFrameDriver.kt)
+attaches storage once and calls update, audio, the audio sink and draw in order.
 
 ```kotlin
 val input = InputState()
-val audio = AudioContext(16)
-val render = RenderContext(512)
-game.attachStorage(InMemoryPortableStorage())
+val trace = InputTrace(120)
+val driver = PortableFrameDriver(game)
 try {
-    input.reset()
     input.set(InputButton.RIGHT)
-    game.update(input)
-    audio.beginFrame()
-    game.audio(audio)
-    render.beginFrame(320, 240)
-    game.draw(render)
-    check(render.droppedCommandCount == 0 && audio.droppedCommandCount == 0)
-    // Inspect values and text here, before the next beginFrame.
+    input.setLeftStick(500, 0)
+    check(trace.record(input))
+    input.reset()
+    check(trace.record(input))
+    for (tick in 0 until trace.size) {
+        driver.step(trace, tick)
+        check(driver.render.droppedCommandCount == 0)
+        check(driver.audio.droppedCommandCount == 0)
+        // Inspect values and text here, before the next step.
+    }
 } finally {
     game.cleanup()
 }
@@ -45,6 +47,20 @@ previous button mask or copy input if it must survive the tick. Hosts reset
 the same input object. Use stable `RenderAssetId` and `AudioAssetId` values.
 In-memory test storage does not simulate console capacity or persistence.
 
+[`InputTrace`](../kengine-core/src/commonMain/kotlin/com/kengine/input/InputTrace.kt)
+stores three integers per tick, the mask and two stick axes. A full trace returns
+`false` from `record` and retains the original ticks. SDL and N64 both use
+`-1000..1000`, with right and up positive. Switch currently supplies buttons.
+
+For a fixed simulation rate, create one `FixedStepClock(60)` and call
+`driver.advance(clock, elapsedNanos) { trace.read(nextTick++, it) }` for each
+display interval. Supply one sample for every tick, including catch-up ticks.
+The driver delivers audio for each update and draws once per interval.
+After a stall the clock runs up to four ticks by default, counts the excess in
+`droppedTicks` and retains the fractional tick. This scheduler is opt-in.
+The [replay tests](../kengine-core/src/commonTest/kotlin/com/kengine/PortableFrameDriverTest.kt)
+compare 30, 60, 120 and irregular display rates.
+
 | Host | Default render / audio slots | Rendering |
 |---|---:|---|
 | [Desktop adapter](../kengine/src/nativeMain/kotlin/com/kengine/PortableGameAdapter.kt) | 256 / 32 | Portable SDL 2D. Supply an audio sink for sound |
@@ -53,8 +69,9 @@ In-memory test storage does not simulate console capacity or persistence.
 
 For command changes, start with [RenderCommandBuffer](../kengine-core/src/commonMain/kotlin/com/kengine/render/RenderCommandBuffer.kt)
 or [AudioCommandBuffer](../kengine-core/src/commonMain/kotlin/com/kengine/audio/AudioCommandBuffer.kt).
-Render records are eight integers with text indexed separately. Audio records
-are four integers. Test packing, invalid input and overflow, then check the
+Render records are eight integers with text indexed separately. Text scale
+uses `FIELD_WIDTH`. Audio records are four integers. Test packing, invalid
+input and overflow, then check the
 [SDL renderer](../kengine/src/nativeMain/kotlin/com/kengine/render/RenderContextSdlRenderer.kt),
 [Switch C host](../kengine-nintendo-switch/src/main/c/main.c) and
 [N64 C host](../kengine-n64/src/main/c/main.c). An accepted command in Kotlin
@@ -72,20 +89,37 @@ Keep `GpuFrame` inside the callback. Use `kengine-3d-ui` for GPU windows.
 The [3D plan](KENGINE_3D_PLAN.md#current-implementation) describes loaders
 and skinning. N64 instead consumes offline-baked geometry through commands.
 
+For a small example see the [Desktop 3D starter](../kengine-setup/templates/stars/Desktop3D.kt).
+It shares [gameplay](../kengine-setup/templates/stars/FirstFrame.kt) with
+[Desktop 2D](../kengine-setup/templates/stars/Desktop2D.kt) and
+[Switch](../kengine-setup/templates/stars/SwitchGame.kt). Each renderer owns
+its resources. Only Desktop 3D adds the GPU module to the generated build.
+
 ### Sharing 3D gameplay
 
-Keep the two presentation paths independent. The desktop GPU scene owns
-materials, skeletons, passes and GPU resource lifetimes. A small N64 game API
-can wrap the existing `drawWorld3D` and `drawMesh3D` calls in [RenderContext](../kengine-core/src/commonMain/kotlin/com/kengine/render/RenderContext.kt).
-Start with one camera and a baked room, then submit visible mesh instances
-and finish with a 2D HUD. Reuse buffers and report rejected draws. This is
-a proposed boundary. The portable SDL adapter currently skips these 3D commands.
+The desktop GPU scene owns materials, skeletons, passes and GPU resources.
+The [room template](../kengine-setup/templates/room/FirstFrame.kt) shares movement,
+collision and pickup state. It draws an overhead map through portable SDL 2D.
+The N64 GL host gets a clear, one world with a camera, mesh instances and a 2D
+HUD. The room uses +Y for height, +Z for south, 1024 angle units per turn and
+1000 for unit scale. See the [baker](../kengine-setup/templates/room/BakeRoom.kt)
+and [round-trip test](../kengine-setup/templates/room/FirstFrameTest.kt).
+The camera checks sight lines to the player and omits obstructing instances.
+Their bases stay in the room mesh and collision stays in the simulation.
 
-Use a small original room on both hosts to decide what belongs in common code.
-Replay the same inputs through a slope, a landing and a doorway. Compare player
-position, ground contact, active room and visible asset IDs at each tick.
-Let each renderer map those IDs to its own assets. Document units, axes,
-angle conventions and mesh scale at the adapter before sharing transforms.
+Use `N64World.room` for streamed opaque scenery and `N64World.mesh` for
+resident props. The [host](../kengine-n64/src/main/c/kengine_n64_rooms.h)
+reuses one room buffer and submits its color batches directly. This leaves
+all 16 resident cache entries available for shared meshes. See [packing and lifetime](NINTENDO_64.md#streaming-rooms-and-keeping-shared-meshes).
+
+Check [`render.supportsWorld3D`](../kengine-core/src/commonMain/kotlin/com/kengine/render/RenderContext.kt)
+inside `draw`. The N64 host enables it for GL builds with a mesh header.
+Portable SDL, Switch and a default headless driver disable it. Rejected world
+and mesh commands increment `unsupportedCommandCount`, a subset of
+`droppedCommandCount`, without consuming buffer space. Both reset each frame.
+The two-argument `beginFrame` accepts all command types for existing recorders.
+This flag describes the command family. It cannot validate individual mesh IDs.
+
 Promote collision queries and asset metadata when both games need the same
 behavior. Keep camera policy, movement rules and inventory in each game.
 

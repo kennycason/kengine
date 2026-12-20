@@ -1,7 +1,7 @@
 import setup.*
 import kotlin.system.exitProcess
 
-private const val USAGE = "Usage: kengine-setup new \"Game Title\" [--package dev.example.game] [--parent DIR] [--no-n64]"
+private const val USAGE = "Usage: kengine-setup new \"Game Title\" [--package dev.example.game] [--parent DIR] [--no-n64 | --room | --switch | --desktop-2d | --desktop-3d]"
 
 fun main(args: Array<String>) {
     try {
@@ -13,19 +13,26 @@ fun main(args: Array<String>) {
                 val title = args.getOrNull(1) ?: error(USAGE)
                 var namespace = defaultPackage(title)
                 var parent = checkout.parent
-                var n64 = true
+                var omitN64 = false
+                var selected: Starter? = null
                 var i = 2
                 while (i < args.size) {
-                    when (args[i++]) {
+                    when (val flag = args[i++]) {
                         "--parent" -> parent = args.getOrNull(i++) ?: error(USAGE)
                         "--package" -> namespace = args.getOrNull(i++) ?: error(USAGE)
-                        "--no-n64" -> n64 = false
-                        else -> error(USAGE)
+                        "--no-n64" -> omitN64 = true
+                        else -> {
+                            require(selected == null) { "Choose one starter. $USAGE" }
+                            selected = Starter.entries.firstOrNull { it.flag == flag } ?: error(USAGE)
+                        }
                     }
                 }
-                val path = checkout.generate(Project(title, namespace, n64), parent)
+                val starter = selected ?: Starter.PORTABLE
+                require(!omitN64 || starter == Starter.PORTABLE) { "Use --no-n64 with Portable 2D. $USAGE" }
+                val project = if (omitN64) Project(title, namespace, n64 = false) else Project(title, namespace, starter)
+                val path = checkout.generate(project, parent)
                 println("Created $path")
-                if (n64) println(checkout.n64Hint())
+                project.console?.let { println(checkout.compilerHint(it)) }
             }
             else -> error(USAGE)
         }

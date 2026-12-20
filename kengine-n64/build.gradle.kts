@@ -1307,8 +1307,8 @@ fun registerGameBuildTasks(
                     appendLine("    }")
                     appendLine("}")
                     appendLine()
-                    appendLine("static inline void kengine_n64_kotlin_kengineN64RuntimeStart() {")
-                    appendLine("    const char* message = _kengine_syms()->kotlin.root.kengineN64RuntimeStart();")
+                    appendLine("static inline void kengine_n64_kotlin_kengineN64RuntimeStart(int world3D) {")
+                    appendLine("    const char* message = _kengine_syms()->kotlin.root.kengineN64RuntimeStart(world3D);")
                     appendLine("    kengine_n64_kotlin_DisposeString(message);")
                     appendLine("}")
 
@@ -1317,8 +1317,10 @@ fun registerGameBuildTasks(
                         Triple("int", "kengineN64RuntimeAudio", "int hostFrame"),
                         Triple("int", "kengineN64RuntimeDraw", "int hostFrame, int screenWidth, int screenHeight"),
                         Triple("int", "kengineN64RuntimeStep", "int hostFrame, int inputMask, int screenWidth, int screenHeight"),
-                        Triple("int", "kengineN64RuntimeCopyCommands", "void* destination, int maxCommands"),
-                        Triple("int", "kengineN64RuntimeCopyAudioCommands", "void* destination, int maxCommands"),
+                        Triple("void*", "kengineN64RuntimeRenderBuffer", ""),
+                        Triple("void*", "kengineN64RuntimeAudioBuffer", ""),
+                        Triple("int", "kengineN64RuntimeCopyCommands", "int maxCommands"),
+                        Triple("int", "kengineN64RuntimeCopyAudioCommands", "int maxCommands"),
                         Triple("int", "kengineN64RuntimeDroppedRenderCommands", ""),
                         Triple("int", "kengineN64RuntimeDroppedAudioCommands", ""),
                         Triple("const char*", "kengineN64RuntimeCommandText", "int commandIndex"),
@@ -1343,6 +1345,9 @@ fun registerGameBuildTasks(
     }
 
     val dockerStagingDir = gameOutputDir.map { it.dir("docker-build") }
+    val worldMeshHeader = extension.worldMeshHeader.orElse(
+        gameProject.layout.projectDirectory.file("src/main/c/kengine_n64_world_mesh.h")
+    )
 
     tasks.register("stage${taskPrefix}DockerBuild") {
         group = "n64"
@@ -1363,6 +1368,14 @@ fun registerGameBuildTasks(
         inputs.file(kotlinApiHeader)
         inputs.file(file("src/main/c/main.c"))
         inputs.file(file("src/main/c/kengine_n64_world_mesh_types.h"))
+        inputs.file(file("src/main/c/kengine_n64_rooms.h"))
+        inputs.files(worldMeshHeader).withPathSensitivity(PathSensitivity.NONE)
+        inputs.property("requiresWorldMesh", extension.worldMeshHeader.isPresent)
+        inputs.property("requiresRoomPack", extension.worldRoomPack.isPresent)
+        if (extension.worldRoomPack.isPresent) {
+            inputs.files(extension.worldRoomPack).withPathSensitivity(PathSensitivity.NONE)
+        }
+        inputs.property("displayName", displayName)
         outputs.dir(dockerStagingDir)
 
         doLast {
@@ -1373,6 +1386,7 @@ fun registerGameBuildTasks(
             staging.resolve("build").mkdirs()
 
             file("src/main/c/main.c").copyTo(staging.resolve("src/main.c"), overwrite = true)
+            file("src/main/c/kengine_n64_rooms.h").copyTo(staging.resolve("src/kengine_n64_rooms.h"), overwrite = true)
             file("src/main/c/kengine_n64_world_mesh_types.h").copyTo(
                 staging.resolve("src/kengine_n64_world_mesh_types.h"),
                 overwrite = true
@@ -1410,9 +1424,29 @@ fun registerGameBuildTasks(
                 }
             }
 
-            val worldMeshHeader = gameProject.file("src/main/c/kengine_n64_world_mesh.h")
-            if (worldMeshHeader.exists()) {
-                worldMeshHeader.copyTo(staging.resolve("src/kengine_n64_world_mesh.h"), overwrite = true)
+            val header = worldMeshHeader.get().asFile
+            val stagedHeader = staging.resolve("src/kengine_n64_world_mesh.h")
+            val hasWorldMesh = header.isFile
+            if (hasWorldMesh) {
+                header.copyTo(stagedHeader, overwrite = true)
+            } else {
+                check(!extension.worldMeshHeader.isPresent) { "Missing generated world mesh at $header" }
+                stagedHeader.delete()
+            }
+
+            val pack = extension.worldRoomPack.orNull?.asFile
+            val stagedPack = staging.resolve("filesystem/rooms.bin")
+            val roomRules = if (pack != null) {
+                check(hasWorldMesh) { "worldRoomPack requires a world mesh header" }
+                check(pack.isFile && pack.length() > 0) { "Missing or empty generated room pack at $pack" }
+                stagedPack.parentFile.mkdirs()
+                pack.copyTo(stagedPack, overwrite = true)
+                "\nCFLAGS += -DKENGINE_N64_ROOM_PACK=1" +
+                    "\n$artifactBaseName.z64: \$(BUILD_DIR)/rooms.dfs" +
+                    "\n\$(BUILD_DIR)/rooms.dfs: filesystem/rooms.bin"
+            } else {
+                stagedPack.delete()
+                ""
             }
 
             val libName = "lib${kotlinOutputBaseName}"
@@ -1426,7 +1460,6 @@ fun registerGameBuildTasks(
             } else ""
             val spriteDefs = if (spriteBuilds.isNotEmpty()) "\nCFLAGS += -DKENGINE_N64_SPRITE_ASSETS=1" else ""
             val soundDefs = if (soundBuilds.isNotEmpty()) "\nCFLAGS += -DKENGINE_N64_SOUND_ASSETS=1" else ""
-            val hasWorldMesh = gameProject.file("src/main/c/kengine_n64_world_mesh.h").exists()
             val worldMeshDefs = if (hasWorldMesh)
                 "\nCFLAGS += -DKENGINE_N64_WORLD_MESH=1 -DKENGINE_N64_USE_RDPQ_RENDER=1 -DKENGINE_N64_USE_GL=1" else ""
             val glLibs = ""
@@ -1446,7 +1479,7 @@ fun registerGameBuildTasks(
                 |OBJS = ${'$'}(BUILD_DIR)/main.o$spriteObjs$soundObjs
                 |KOTLIN_LIB = ${'$'}(CURDIR)/kotlin/$libName.a
                 |
-                |$artifactBaseName.z64: N64_ROM_TITLE="$displayName"
+                |$artifactBaseName.z64: N64_ROM_TITLE="$displayName"$roomRules
                 |
                 |${'$'}(BUILD_DIR)/$artifactBaseName.elf: ${'$'}(OBJS) ${'$'}(KOTLIN_LIB)
                 |

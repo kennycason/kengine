@@ -21,6 +21,10 @@ open class KengineN64GameExtension(private val project: Project) {
     val version: Property<String> = project.objects.property(String::class.java)
         .convention(project.version.toString().takeIf { it != "unspecified" } ?: "1.0.0")
     val mainClass: Property<String> = project.objects.property(String::class.java)
+    /** Optional generated header for the Docker GL backend. Defaults to the game's src/main/c header. */
+    val worldMeshHeader: RegularFileProperty = project.objects.fileProperty()
+    /** Optional DragonFS rooms.bin emitted with worldMeshHeader by N64World. */
+    val worldRoomPack: RegularFileProperty = project.objects.fileProperty()
     val backendBuildTaskName: Property<String> = project.objects.property(String::class.java)
     val spriteAssets: List<KengineN64SpriteAsset>
         get() = mutableSpriteAssets.toList()

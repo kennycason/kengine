@@ -6,6 +6,55 @@ import kotlin.test.*
 class ProjectTest {
     private fun read(path: String) = File("../$path").readText()
 
+    @Test fun roomIncludesTheOfflineBakerAndBothViews() {
+        val room = Project("Sky Gate", "dev.example.sky", starter = Starter.ROOM)
+        val files = room.render(::read)
+        assertContains(files.getValue("build.gradle.kts"), "dev.example.sky.BakeRoomKt")
+        assertContains(files.getValue("src/jvmMain/kotlin/BakeRoom.kt"), "package dev.example.sky")
+        assertContains(files.getValue("src/commonMain/kotlin/MainGame.kt"), "render.supportsWorld3D")
+        assertContains(files.getValue("n64.gradle.kts"), "worldMeshHeader")
+        assertContains(files.getValue("n64.gradle.kts"), "worldRoomPack")
+        assertContains(files.getValue("build.gradle.kts"), "rooms.bin")
+        assertContains(files.getValue("src/jvmMain/kotlin/BakeRoom.kt"), "world.room(Room.TIDE)")
+        assertContains(files.getValue("build-n64.sh"), "./gradlew bakeRoom")
+        assertNotNull(room.copy(n64 = false).problem())
+        assertFalse(files.values.any { "firstframe" in it || "FirstFrame" in it || "first-frame" in it })
+    }
+
+    @Test fun switchRegistersOnlyItsOwnConsoleBuild() {
+        val game = Project("Star Map", "dev.star.map", Starter.SWITCH)
+        val files = game.render(::read)
+        assertFalse(files.keys.any { "n64" in it })
+        assertContains(files.getValue("switch.gradle.kts"), "dev.star.map.SwitchGame")
+        assertContains(files.getValue("switch.init.gradle.kts"), "switch.gradle.kts")
+        assertContains(files.getValue("build-switch.sh"), "-Pkengine.enableNintendoSwitch=true")
+        assertContains(files.getValue("build-switch.sh"), ":games:external-star-map:buildSwitchNro")
+        assertContains(files.getValue("src/macosArm64Main/kotlin/Main.kt"), "SwitchGame()")
+        assertContains(files.getValue("src/commonMain/kotlin/SwitchGame.kt"), "MainGame()")
+        assertContains(files.getValue("README.md"), "build/switch/external-star-map.nro")
+        assertNotNull(game.copy(n64 = true).problem())
+    }
+
+    @Test fun desktopStartersOnlyPullInGpuCodeFor3D() {
+        for (starter in listOf(Starter.DESKTOP_2D, Starter.DESKTOP_3D)) {
+            val game = Project("Star Map", "dev.star.map", starter)
+            val files = game.render(::read)
+            assertNull(game.console)
+            assertNotNull(game.copy(n64 = true).problem())
+            assertTrue(files.keys.none { "n64" in it || "switch" in it || it.endsWith(".sh") })
+            assertContains(files.getValue("src/macosArm64Main/kotlin/Controls.kt"), "dev.star.map.MainGame")
+            assertFalse(files.values.any { "firstframe" in it || "FirstFrame" in it })
+            val gpu = starter == Starter.DESKTOP_3D
+            val main = files.getValue("src/macosArm64Main/kotlin/Main.kt")
+            assertEquals(gpu, "SDL_GPU_3D" in main)
+            assertEquals(!gpu, "geometry.fillCircle" in main)
+            for (path in listOf("settings.gradle.kts", "build.gradle.kts")) {
+                assertEquals(gpu, "kengine-3d" in files.getValue(path))
+                assertEquals(gpu, "kengine-reactive" in files.getValue(path))
+            }
+        }
+    }
+
     @Test fun typingReplacesTheSelectedRange() {
         val field = TextField("Star Lane")
         field.selectAll()
@@ -28,7 +77,8 @@ class ProjectTest {
         val game = Project("Star Lane 64", "dev.example.star64")
         val files = game.render(::read)
         assertEquals(files, game.render(::read))
-        assertEquals(10, files.size)
+        assertEquals(11, files.size)
+        assertContains(files.getValue("gradle.properties"), "org.gradle.jvmargs=")
         assertContains(files.getValue("settings.gradle.kts"), "rootProject.name = \"star-lane-64\"")
         assertContains(files.getValue("src/commonMain/kotlin/MainGame.kt"), "package dev.example.star64")
         assertContains(files.getValue("src/commonTest/kotlin/MainGameTest.kt"), "class MainGameTest")

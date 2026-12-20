@@ -10,6 +10,20 @@ Switch projects are included in the Gradle model for IDE visibility, but real Sw
 
 Without `-Pkengine.enableNintendoSwitch=true`, Switch build tasks are stubs that fail with a clear enablement message and do not require devkitPro or the Kengine Kotlin/Native fork.
 
+## Create a standalone game on Apple Silicon
+
+Launch [Kengine Setup](../kengine-setup/README.md) with
+`./gradlew :kengine-setup:run` and select **Switch**. In the generated folder,
+run `./gradlew jvmTest runDebugExecutableMacosArm64` for the Mac preview.
+After configuring devkitPro and the Kotlin fork, run `./build-switch.sh`.
+The script enables Switch tasks and registers the external game through
+`switch.init.gradle.kts` for that invocation. The result is
+`build/switch/external-<game-name>.nro`.
+
+The [portable game](../kengine-setup/templates/stars/SwitchGame.kt) scales
+a 320 × 180 playfield to both framebuffers. Collect all five stars with the
+stick or D-pad and reset with A. On Mac, use WASD or the arrows and Space.
+
 ## Current Direction
 
 Near-term Switch support is focused on proving a complete 2D game loop:

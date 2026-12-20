@@ -36,9 +36,9 @@ The earlier separate `kengine-kotlin-n64` and Switch checkouts have been superse
 ### Game and renderer paths
 
 For a separate game repository on Apple Silicon, launch [Kengine Setup](../kengine-setup/README.md)
-with `./gradlew :kengine-setup:run` and enable Nintendo 64. From the new game
-directory, `./build-n64.sh` builds the portable 2D starter using the same
-backend as the in-tree games. The ROM lands in the game's `build/n64/` directory.
+with `./gradlew :kengine-setup:run`. Choose **N64 3D** or enable Nintendo
+64 in **Portable 2D**. Run `./build-n64.sh` in the new game directory.
+The ROM lands in the game's `build/n64/` directory.
 
 | Module | What it exercises |
 |---|---|
@@ -52,8 +52,42 @@ A wrapper applies `kengine.n64-game` and sets `mainClass` to a no-argument
 sources. `assetsFrom` imports portable sprites and sound effects. Add individual
 tracks with `music` to control resident PCM size.
 
-The Docker staging task detects a game header at
-`src/main/c/kengine_n64_world_mesh.h` and enables the GL and RDPQ paths.
+### Streaming rooms and keeping shared meshes
+
+The [room baker](../kengine-setup/templates/room/BakeRoom.kt) runs on the JVM.
+It uses [N64World](../kengine-core/src/jvmMain/kotlin/com/kengine/n64/N64World.kt)
+to index signed 16-bit positions and group triangles by opaque RGB color.
+Use distinct nonzero IDs across both kinds of geometry.
+
+| Baker call | Render command | Lifetime |
+|---|---|---|
+| `world.mesh(id) { … }` | `drawMesh3D` or `drawWorld3D` | Resident header data and up to 16 cached GL meshes |
+| `world.room(id) { … }` | `drawWorld3D` | One buffer sized for the largest room, drawn directly from packed index batches |
+
+The generated script runs `./gradlew bakeRoom` before building the ROM.
+The game sets two properties in `n64.gradle.kts`.
+
+```kotlin
+kengineN64.worldMeshHeader.set(layout.buildDirectory.file("generated/n64/kengine_n64_world_mesh.h"))
+kengineN64.worldRoomPack.set(layout.buildDirectory.file("generated/n64/rooms.bin"))
+```
+
+The Docker staging task tracks both files and rejects missing inputs. Each
+room's offset and length live in the header. The binary pack goes into
+DragonFS as `/rooms.bin`. For resident geometry alone, omit `worldRoomPack`.
+Existing games can also leave their header at `src/main/c/kengine_n64_world_mesh.h`
+for automatic discovery. A header enables GL and RDPQ.
+
+The [room loader](../kengine-n64/src/main/c/kengine_n64_rooms.h) opens the
+pack once. A change of streamed room ID triggers a synchronous read after
+the previous frame's RDP wait. The loader checks lengths, IDs, indices and
+color batches before drawing. GL consumes the unsigned 16-bit indices in
+place. This path supports untextured, opaque scenery. Budget the largest
+room, resident meshes and the directory together. Large rooms can stall the
+transition frame.
+The overlay's `L` counts successful room reads. Missing meshes, invalid rooms
+and cache overflow show a warning and contribute to the drop count after `+`.
+
 Emit a clear, one `drawWorld3D`, then `drawMesh3D` instances and 2D HUD commands.
 The host uses the first valid world and draws the later instances with that
 camera and depth buffer. Earlier 2D commands other than the clear are skipped.

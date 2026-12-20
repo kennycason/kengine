@@ -1,0 +1,112 @@
+package firstframe
+
+import com.kengine.n64.N64World
+import com.kengine.n64.N64World.Point
+import java.io.File
+
+// Runs on the JVM at build time. Bake room data for DragonFS and small resident meshes for the GL cache.
+fun main(args: Array<String>) {
+    val world = N64World()
+    world.room(Room.TIDE) { courtyard(false) }
+    world.room(Room.EMBER) { courtyard(true) }
+    world.mesh(Room.TIDE_COLUMN) { column(false) }
+    world.mesh(Room.EMBER_COLUMN) { column(true) }
+    world.mesh(Room.SOUTH_POST) {
+        box(-12, 0, -10, 12, Room.POST_HEIGHT, 10, dark(true))
+        box(-8, 0, 10, 8, Room.POST_HEIGHT, 12, 0xffcf57)
+    }
+    world.mesh(Room.PLAYER) {
+        box(-14, 0, -10, -3, 10, 12, 0x45609e)
+        box(3, 0, -10, 14, 10, 12, 0x45609e)
+        box(-16, 8, -14, 16, 40, 14, 0x81ffcd)
+        box(-12, 18, 14, 12, 34, 16, 0x152548)
+        box(-8, 22, 16, -4, 30, 17, 0xffffff)
+        box(4, 22, 16, 8, 30, 17, 0xffffff)
+        box(-4, 40, -3, 4, 48, 3, 0xffca50)
+    }
+    world.mesh(Room.CRYSTAL) {
+        val ring = listOf(Point(20, 0, 0), Point(0, 0, 20), Point(-20, 0, 0), Point(0, 0, -20))
+        for (i in ring.indices) {
+            val a = ring[i]
+            val b = ring[(i + 1) % 4]
+            triangle(if (i % 2 == 0) 0xffec86 else 0xffbc30, a, b, Point(0, 30, 0))
+            triangle(if (i % 2 == 0) 0xff8c45 else 0xe65736, b, a, Point(0, -30, 0))
+        }
+    }
+    val output = File(args[0])
+    output.parentFile.mkdirs()
+    output.writeText(world.header())
+    File(args[1]).writeBytes(world.roomPack())
+}
+
+private fun dark(ember: Boolean) = if (ember) 0x602f60 else 0x283969
+private fun light(ember: Boolean) = if (ember) 0xff8752 else 0x64f1ce
+
+private fun N64World.Mesh.column(ember: Boolean) {
+    val r = Room.COLUMN_RADIUS
+    box(-r, 8, -r, r, 92, r, dark(ember))
+    box(-r, 92, -r, r, 100, r, light(ember))
+    box(-16, 100, -16, 16, Room.COLUMN_HEIGHT, 16, 0xffcf57)
+}
+
+private fun N64World.Mesh.courtyard(ember: Boolean) {
+    val half = Room.HALF
+    val top = Room.floor(-half)
+    val dark = dark(ember)
+    val light = light(ember)
+    val tiles = if (ember) listOf(0xce615b, 0xdb7360) else listOf(0x387daa, 0x4292af)
+    val gold = 0xffcf57
+    fun floor(x: Int, z: Int) = Point(x, Room.floor(z), z)
+
+    // Place a vertex row at each end of the slope to match collision heights.
+    val rows = listOf(-half, -200, -Room.RAMP, 0, Room.RAMP, 200, half)
+    for (row in 0 until rows.lastIndex) {
+        val z0 = rows[row]
+        val z1 = rows[row + 1]
+        for (i in -3 until 3) {
+            val x = i * 100
+            val color = tiles[(i + row) and 1]
+            quad(color, floor(x, z0), floor(x, z1), floor(x + 100, z1), floor(x + 100, z0))
+        }
+        for (s in listOf(-1, 1)) {
+            val x = s * half
+            val a = floor(x, z0)
+            val b = floor(x, z1)
+            quad(dark, a, b, b.copy(y = b.y + 32), a.copy(y = a.y + 32))
+            val edge = x - s * 8
+            quad(light, a.copy(y = a.y + 32), b.copy(y = b.y + 32),
+                b.copy(x = edge, y = b.y + 32), a.copy(x = edge, y = a.y + 32))
+        }
+    }
+    for (s in listOf(-1, 1)) {
+        val x = s * Room.COLUMN_X
+        val z = Room.COLUMN_Z
+        val r = Room.COLUMN_RADIUS
+        // Keep the footprint visible and solid when the camera hides an obstacle.
+        box(x-r, top, z-r, x+r, top+8, z+r, dark)
+        val post = s * (Room.DOOR + 12)
+        if (ember) {
+            box(post-12, 0, half-10, post+12, 6, half+10, gold)
+        } else {
+            box(post-12, top, -half-10, post+12, top+Room.POST_HEIGHT, -half+10, dark)
+            box(post-8, top, -half+10, post+8, top+Room.POST_HEIGHT, -half+12, gold)
+        }
+        val a = if (s < 0) -half else Room.DOOR
+        val b = if (s < 0) -Room.DOOR else half
+        box(a, top, -half-18, b, top+60, -half, dark)
+        box(a, top+60, -half-18, b, top+66, -half, light)
+    }
+    if (ember) {
+        box(-Room.DOOR, top, -half-18, Room.DOOR, top+60, -half, dark)
+    } else {
+        box(-98, top+110, -half-14, 98, top+132, -half+14, gold)
+        box(-84, top+132, -half-10, 84, top+138, -half+10, light)
+    }
+    // Distant silhouettes sit beyond the walkable boundary.
+    for (i in -4..4) {
+        val x = i * 220
+        val h = 180 + (i * i * 71) % 180
+        triangle(dark, Point(x-190, 0, -690), Point(x, h, -730), Point(x+190, 0, -690))
+        triangle(light, Point(x-28, h-40, -710), Point(x, h, -730), Point(x+28, h-40, -710))
+    }
+}

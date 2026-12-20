@@ -51,4 +51,11 @@ typedef struct {
     const KengineWorldTexture* textures;
 } KengineWorldMesh;
 
+/* Byte ranges in the game's DragonFS rooms.bin file. */
+typedef struct {
+    int mesh_id;
+    int offset;
+    int length;
+} KengineRoomEntry;
+
 #endif

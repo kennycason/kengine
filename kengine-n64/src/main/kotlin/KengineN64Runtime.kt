@@ -1,3 +1,5 @@
+@file:OptIn(kotlinx.cinterop.ExperimentalForeignApi::class)
+
 import com.kengine.audio.AudioContext
 import com.kengine.input.InputButton
 import com.kengine.input.InputState
@@ -6,9 +8,10 @@ import com.kengine.render.RenderContext
 import kengine.n64runtime.n64GameName
 import kengine.n64runtime.createN64PortableGame
 import kotlinx.cinterop.CPointer
-import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.IntVar
-import kotlinx.cinterop.set
+import kotlinx.cinterop.Pinned
+import kotlinx.cinterop.addressOf
+import kotlinx.cinterop.pin
 
 private const val INPUT_LEFT = 1
 private const val INPUT_RIGHT = 1 shl 1
@@ -36,14 +39,23 @@ private class KengineN64Runtime {
     private val input = InputState()
     private val audio = AudioContext(AUDIO_COMMAND_CAPACITY)
     private val render = RenderContext(COMMAND_CAPACITY)
+    // C borrows these buffers from start until cleanup. Writing through
+    // CPointer<IntVar>[i] allocates wrappers per field on the N64 compiler.
+    // With gc=noop even a five-command frame would exhaust the heap.
+    private lateinit var renderWords: Pinned<IntArray>
+    private lateinit var audioWords: Pinned<IntArray>
     private var game: PortableGame? = null
     private var started = false
+    private var supportsWorld3D = false
     private var checksum = 0x4E_36_34
 
-    fun start(): String {
+    fun start(world3D: Boolean): String {
         if (!started) {
+            supportsWorld3D = world3D
             val createdGame = createN64PortableGame()
             createdGame.attachStorage(N64PortableStorage(createdGame.storageNamespace))
+            renderWords = IntArray(COMMAND_CAPACITY * RenderContext.FIELD_COUNT).pin()
+            audioWords = IntArray(AUDIO_COMMAND_CAPACITY * AudioContext.FIELD_COUNT).pin()
             game = createdGame
             started = true
             checksum = mix(checksum, n64GameName().length)
@@ -69,7 +81,7 @@ private class KengineN64Runtime {
 
     fun draw(hostFrame: Int, screenWidth: Int, screenHeight: Int): Int {
         val activeGame = game ?: return -1
-        render.beginFrame(screenWidth, screenHeight)
+        render.beginFrame(screenWidth, screenHeight, supportsWorld3D)
         activeGame.draw(render)
         checksum = mix(checksum + render.commandCount, render.droppedCommandCount xor hostFrame)
         return checksum
@@ -91,7 +103,7 @@ private class KengineN64Runtime {
         activeGame.audio(audio)
         checksum = mix(checksum + audio.commandCount, audio.droppedCommandCount xor hostFrame)
 
-        render.beginFrame(screenWidth, screenHeight)
+        render.beginFrame(screenWidth, screenHeight, supportsWorld3D)
         activeGame.draw(render)
         checksum = mix(checksum + render.commandCount, render.droppedCommandCount xor hostFrame)
 
@@ -105,53 +117,28 @@ private class KengineN64Runtime {
 
     fun cleanup(): String {
         val message = "cleanup ${snapshotPayload()}"
-        game?.cleanup()
-        game = null
-        started = false
+        if (started) {
+            try {
+                game?.cleanup()
+            } finally {
+                renderWords.unpin()
+                audioWords.unpin()
+                game = null
+                started = false
+            }
+        }
         return message
     }
 
-    @OptIn(ExperimentalForeignApi::class)
-    fun copyCommandsTo(destination: CPointer<IntVar>?, maxCommands: Int): Int {
-        if (destination == null || maxCommands <= 0) {
-            return 0
-        }
+    fun renderBuffer(): CPointer<IntVar>? = if (started) renderWords.addressOf(0) else null
 
-        val commandLimit = minOf(render.commandCount, maxCommands)
-        var outputIndex = 0
-        var commandIndex = 0
-        while (commandIndex < commandLimit) {
-            var fieldIndex = 0
-            while (fieldIndex < RenderContext.FIELD_COUNT) {
-                destination[outputIndex] = render.commandField(commandIndex, fieldIndex)
-                outputIndex += 1
-                fieldIndex += 1
-            }
-            commandIndex += 1
-        }
-        return commandLimit
-    }
+    fun audioBuffer(): CPointer<IntVar>? = if (started) audioWords.addressOf(0) else null
 
-    @OptIn(ExperimentalForeignApi::class)
-    fun copyAudioCommandsTo(destination: CPointer<IntVar>?, maxCommands: Int): Int {
-        if (destination == null || maxCommands <= 0) {
-            return 0
-        }
+    fun copyCommands(maxCommands: Int): Int =
+        if (started) render.copyCommandsTo(renderWords.get(), maxCommands) else 0
 
-        val commandLimit = minOf(audio.commandCount, maxCommands)
-        var outputIndex = 0
-        var commandIndex = 0
-        while (commandIndex < commandLimit) {
-            var fieldIndex = 0
-            while (fieldIndex < AudioContext.FIELD_COUNT) {
-                destination[outputIndex] = audio.commandField(commandIndex, fieldIndex)
-                outputIndex += 1
-                fieldIndex += 1
-            }
-            commandIndex += 1
-        }
-        return commandLimit
-    }
+    fun copyAudioCommands(maxCommands: Int): Int =
+        if (started) audio.copyCommandsTo(audioWords.get(), maxCommands) else 0
 
     fun commandText(commandIndex: Int): String {
         return render.commandText(commandIndex)
@@ -208,8 +195,8 @@ private class KengineN64Runtime {
 
 private val kengineN64Runtime = KengineN64Runtime()
 
-fun kengineN64RuntimeStart(): String {
-    return kengineN64Runtime.start()
+fun kengineN64RuntimeStart(world3D: Int): String {
+    return kengineN64Runtime.start(world3D != 0)
 }
 
 fun kengineN64RuntimeUpdate(hostFrame: Int, inputMask: Int): Int {
@@ -246,15 +233,13 @@ fun kengineN64RuntimeCleanup(): String {
     return kengineN64Runtime.cleanup()
 }
 
-@OptIn(ExperimentalForeignApi::class)
-fun kengineN64RuntimeCopyCommands(destination: CPointer<IntVar>?, maxCommands: Int): Int {
-    return kengineN64Runtime.copyCommandsTo(destination, maxCommands)
-}
+fun kengineN64RuntimeRenderBuffer(): CPointer<IntVar>? = kengineN64Runtime.renderBuffer()
 
-@OptIn(ExperimentalForeignApi::class)
-fun kengineN64RuntimeCopyAudioCommands(destination: CPointer<IntVar>?, maxCommands: Int): Int {
-    return kengineN64Runtime.copyAudioCommandsTo(destination, maxCommands)
-}
+fun kengineN64RuntimeAudioBuffer(): CPointer<IntVar>? = kengineN64Runtime.audioBuffer()
+
+fun kengineN64RuntimeCopyCommands(maxCommands: Int): Int = kengineN64Runtime.copyCommands(maxCommands)
+
+fun kengineN64RuntimeCopyAudioCommands(maxCommands: Int): Int = kengineN64Runtime.copyAudioCommands(maxCommands)
 
 fun kengineN64RuntimeCommandText(commandIndex: Int): String {
     return kengineN64Runtime.commandText(commandIndex)

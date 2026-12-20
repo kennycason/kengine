@@ -1,6 +1,6 @@
 # Kengine Setup
 
-Create a standalone Kotlin game for Apple Silicon and optionally Nintendo 64.
+Create a standalone Kotlin game for Apple Silicon, Nintendo 64 or Nintendo Switch.
 The window runs in Kengine, including the pixel landscape, fonts, event loop
 and editing controls. AppKit handles directory selection, Finder and the clipboard.
 
@@ -17,20 +17,43 @@ For a double-clickable local app, run `./gradlew :kengine-setup:packageMacApp`
 and open `Kengine-setup.app`. Keep the app in
 `kengine-setup/build/dist` so it can find the checkout and starter files.
 
+## Create a project
+
+| Starter | Mac launcher | Console build |
+|---|---|---|
+| **Portable 2D** (default) | Move a square left and right using portable draw commands | Optional N64 ROM |
+| **N64 3D** | Overhead collision map | N64 ROM with two streamed courtyards, a ramp, gates and a crystal |
+| **Switch** | 960 × 540 preview of the star game | 1280 × 720 homebrew NRO |
+| **Desktop 2D** | Animated stars, a robot and a text HUD using SDL geometry and fonts | — |
+| **Desktop 3D** | A tiled 3D board, rotating collectibles and a robot using SDL GPU and Metal | — |
+
+Choose **Portable 2D** to start with the command buffer or **Desktop 2D** to
+use the full desktop engine. The two desktop games and Switch share the
+[same rules](templates/stars/FirstFrame.kt). Collect the five stars with
+WASD or the arrow keys and press Space to reset. The desktop launchers
+target Apple Silicon. The 3D scene requires a Metal display.
+
+<img src="screenshots/project_setup_01.png" width="760" alt="New project form with a game title, Kotlin package, parent folder and Nintendo 64 support enabled" />
+
 1. Type a game title. **Star Lane** creates `star-lane/`. Use ASCII letters,
    digits, spaces and hyphens. The N64 cartridge header allows 20 characters.
 2. Press Tab to edit the suggested Kotlin package. The suggestion follows
    the game title until you customize it. Command+A, C, X and V work in both fields.
 3. Choose a parent folder. The default places the new game next to Kengine.
    Setup refuses to replace an existing file, link or folder.
-4. Leave **Add Nintendo 64 support** enabled for a ROM build, or turn it off
-   for a Mac-only launcher. Click **Create project** or press Return.
-5. Open the new folder as its own IntelliJ project. The success screen can
-   reveal it in Finder or copy a Terminal command that includes the directory.
+4. For **Portable 2D**, turn off **Add Nintendo 64 support** for a Mac-only
+   launcher. The other starters include the targets shown in the table.
+   Click **Create project** or press Return.
 
-The game starts with a square you can move left and right. The landscape is
-part of Setup. All gameplay lives in `src/commonMain/kotlin/MainGame.kt`.
-From the new game folder, run
+## Run your game
+
+Click **Show in Finder** to locate the new folder and open it as its own IntelliJ
+project. You can also copy a Terminal command that changes to the game folder
+before running the build.
+
+<img src="screenshots/project_setup_02.png" width="760" alt="Project created screen with the output folder, Mac and N64 commands, and Show in Finder button" />
+
+Edit gameplay in `src/commonMain/kotlin/MainGame.kt`. From the new game folder, run
 
 ```sh
 ./gradlew jvmTest runDebugExecutableMacosArm64
@@ -47,15 +70,47 @@ The compiler hint checks the local target setting and compiler executables.
 Building the ROM exercises the toolchain. Generating files and playing on
 macOS work without the console fork or Docker.
 
+### Build for Nintendo Switch
+
+Select **Switch** to generate a Mac preview and a separate console script.
+Follow the [Switch guide](../docs/NINTENDO_SWITCH.md) to configure the compiler
+fork and devkitPro. Run `./build-switch.sh` in the game folder. For Star Lane,
+the result is `build/switch/external-star-lane.nro`. Move with the D-pad or
+stick and reset with A. Both launchers use `src/commonMain/kotlin/SwitchGame.kt`.
+
+### Play the 3D room
+
+Walk north through the gate into Ember. Pick up the crystal, then head south
+through the gate to bring it back to Tide. Your progress lasts until reset.
+
+| Action | Mac | N64 |
+|---|---|---|
+| Move | Arrow keys or WASD | Stick or D-pad |
+| Jump | Space | A |
+| Reset | Return | Start |
+
+The map and 3D view share the same movement and collision code. The generated
+`MainGameTest.kt` replays 400 ticks on both paths and checks the return trip.
+Edit `src/jvmMain/kotlin/BakeRoom.kt` to change the meshes. Run `./gradlew bakeRoom`
+to inspect the header and `rooms.bin` under `build/generated/n64/` without
+Docker. The ROM script runs this task automatically. Room geometry loads
+on entry. Shared props stay resident. The camera hides a blocking column
+or south post until the player moves clear. The base remains visible. See [how the N64 host loads meshes](../docs/NINTENDO_64.md#game-and-renderer-paths).
+
 ## Command line
 
 Use the same generator without opening a window. The parent must already exist.
-Omit `--package` for the suggested package, or add `--no-n64` for desktop only.
+Omit `--package` for the suggested package. Choose one starter flag.
+Portable 2D is the default and accepts `--no-n64` to omit the ROM script.
 
 ```sh
 ./gradlew :kengine-setup:linkDebugExecutableMacosArm64
 app=kengine-setup/build/bin/macosArm64/debugExecutable/kengine-setup.kexe
 "$app" new "Star Lane" --package dev.example.starlane --parent ..
+"$app" new "Sky Gate" --room --package dev.example.sky --parent ..
+"$app" new "Star Port" --switch --parent ..
+"$app" new "Star Field" --desktop-2d --parent ..
+"$app" new "Star Board" --desktop-3d --parent ..
 ```
 
 ## How the projects fit together
@@ -67,12 +122,12 @@ app=kengine-setup/build/bin/macosArm64/debugExecutable/kengine-setup.kexe
   look for `../kengine` by default. Setup writes an ignored `kengine.local` with
   the checkout path for other locations. Update or remove that line if you move
   either folder. Keep the checkout revision and Kotlin version aligned on each Mac.
-- The N64 script includes the game in one engine invocation with an init script
-  and `n64.gradle.kts`. It leaves engine settings alone. Game artifacts use the
-  prefix `external-` to keep engine samples separate. Give independent games
+- Each console script registers the game for a single engine invocation through
+  an init script and `n64.gradle.kts` or `switch.gradle.kts`. It leaves engine
+  settings alone. Game artifacts use the prefix `external-` to keep engine samples separate. Give independent games
   distinct titles because backend intermediates are keyed by artifact name.
-- The template covers portable 2D. For 3D see [renderer boundaries](../docs/ARCHITECTURE.md#sharing-3d-gameplay).
-  The Mac portable launcher currently ignores N64 mesh commands.
+- The [room template](templates/room/) replaces the 2D game and test and adds
+  a JVM mesh baker. It selects the view with [`render.supportsWorld3D`](../docs/ARCHITECTURE.md#sharing-3d-gameplay).
 
 ## Verify changes
 
@@ -80,10 +135,25 @@ app=kengine-setup/build/bin/macosArm64/debugExecutable/kengine-setup.kexe
 ./gradlew :kengine-setup:jvmTest
 ./kengine-setup/verify.sh
 ./kengine-setup/verify.sh --n64
+./kengine-setup/verify.sh --replay --switch --gpu
 ```
 
 The Mac script opens Setup with dummy SDL drivers, uses a temporary directory
-with spaces, checks overwrite protection and both target choices, runs a generated
-JVM test, links the game and submits a frame. The last command also builds the
-ROM and checks its big-endian header and title. Both accept Gradle flags such as
-`--offline` after the optional `--n64` flag.
+with spaces and checks overwrite protection and target selection. It runs
+the C room lifetime test and JVM tests for each starter, links all five Mac
+games and submits a frame on each 2D launcher. Combine any of these options
+and put Gradle flags such as `--offline` last.
+
+- `--gpu` submits a real 3D frame on a Mac with a display.
+- `--switch` builds the NRO and checks its magic bytes.
+- `--n64` checks both ROM headers and titles and compares the staged room
+  pack and header with the baker output.
+
+`--replay` includes the N64 checks and builds a [looping test](verify/RoomReplay.kt)
+in a temporary project. Open `kengine-setup/build/replay/sun-court.z64` in
+ares. The lower right should alternate between **D-PAD** and **STICK** every
+401 frames. **FAILED** stays visible if a checkpoint fails. This version
+cycles through 20 distinct room IDs over ten laps. Watch `L` increase at
+each room change and compare `H` at the same points on successive laps.
+The drop count after `+` should stay zero. This test injects portable input and works
+without a controller. Generated games retain their normal controls.

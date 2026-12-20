@@ -28,17 +28,19 @@ class Checkout(val root: String) {
     val parent = root.substringBeforeLast('/').ifEmpty { "/" }
 
     // A quick local hint only. Gradle validates the actual compiler and Docker SDK on build.
-    fun n64Hint(): String {
+    fun compilerHint(console: String): String {
+        val target = if (console == "switch") "switch_arm64" else "n64_mips32"
         val path = "$root/kengine-kotlin/local.properties"
         val settings = NSString.stringWithContentsOfFile(path, NSUTF8StringEncoding, null)?.lines().orEmpty()
         fun value(key: String) = settings.lastOrNull {
-            it.substringBefore('=').trim() == "kengine.n64.$key"
+            it.substringBefore('=').trim() == "kengine.$console.$key"
         }?.substringAfter('=')?.trim()
         val home = value("kotlinNativeHome")
         return when {
-            value("kotlinTarget") != "n64_mips32" -> "Set kengine.n64.kotlinTarget to n64_mips32."
+            value("kotlinTarget") != target -> "Set kengine.$console.kotlinTarget to $target."
             home == null || !files.isExecutableFileAtPath("$home/bin/kotlinc-native") ||
                 !files.isExecutableFileAtPath("$home/bin/cinterop") -> "Configure the compiler in kengine-kotlin/local.properties."
+            console == "switch" -> "Switch compiler found. Building an NRO needs devkitPro."
             else -> "N64 compiler found. Start Docker before building a ROM."
         }
     }
@@ -69,7 +71,7 @@ class Checkout(val root: String) {
             for (path in wrapper) {
                 check(files.copyItemAtPath("$root/$path", output(path), null)) { "Cannot copy $path" }
             }
-            for (path in listOfNotNull("gradlew", "build-n64.sh".takeIf { game.n64 })) {
+            for (path in listOfNotNull("gradlew", game.console?.let { "build-$it.sh" })) {
                 val executable = S_IRWXU or S_IRGRP or S_IXGRP or S_IROTH or S_IXOTH
                 check(chmod("$stage/$path", executable.toUShort()) == 0) { "Cannot make $path executable" }
             }

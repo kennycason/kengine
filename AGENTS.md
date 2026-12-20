@@ -22,9 +22,14 @@ upstream build requirement and is separate from the version being built.
   [First frame](docs/examples/first-frame/README.md) is a standalone consumer
   with a JVM command test, a macOS smoke test and an opt-in N64 build.
   Its desktop build has a separate Gradle root.
-- [Kengine Setup](kengine-setup/README.md) reads First frame as its template.
+- [Kengine Setup](kengine-setup/README.md) reads First frame for the base
+  project, [room files](kengine-setup/templates/room/) for N64 3D and
+  [star game files](kengine-setup/templates/stars/) for Switch and desktop.
   Run `./kengine-setup/verify.sh` on Apple Silicon after changing the template,
-  wrapper or generator. Add `--n64` to exercise the external ROM build.
+  wrapper or generator. Add `--n64` to exercise both external ROM builds.
+  Use `--replay` for a looping 20-ID room test, `--switch` for the NRO and
+  `--gpu` for a Metal frame. Flags can be combined. Watch heap and load counts.
+  Keep the JVM room pack layout and `kengine_n64_rooms.h` in sync.
 - For portable gameplay, follow `games/boxxle-core`, its desktop launcher and
   the tiny `games/boxxle-n64` wrapper. Keep common logic free of SDL. Check the
   Kotlin buffer, SDL adapter and both C hosts when changing a command field.

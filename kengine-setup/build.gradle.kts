@@ -25,6 +25,7 @@ kotlin {
 }
 
 tasks.named<Test>("jvmTest") {
+    inputs.dir("templates")
     inputs.dir(rootProject.file("docs/examples/first-frame/src"))
     inputs.files(rootProject.fileTree("docs/examples/first-frame") {
         include("*.kts", ".gitignore")

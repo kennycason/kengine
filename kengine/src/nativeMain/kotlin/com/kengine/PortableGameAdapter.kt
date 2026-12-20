@@ -38,6 +38,9 @@ class PortableGameAdapter(
     private val audio = AudioContext()
     private val render = RenderContext(commandCapacity)
     private val controllerAxes = CalibratedControllerAxes(PORTABLE_CONTROLLER_AXIS_SETTINGS)
+    val droppedRenderCommands: Int get() = render.droppedCommandCount
+    val unsupportedRenderCommands: Int get() = render.unsupportedCommandCount
+    val droppedAudioCommands: Int get() = audio.droppedCommandCount
 
     override fun update() {
         input.reset()
@@ -69,6 +72,11 @@ class PortableGameAdapter(
             }
             val leftStickX = axisSample.axis(LOGICAL_LEFT_STICK_X_AXIS)
             val leftStickY = axisSample.axis(LOGICAL_LEFT_STICK_Y_AXIS)
+            // SDL reports down as positive. Portable games use up, as on N64.
+            input.setLeftStick(
+                (leftStickX * InputState.ANALOG_AXIS_MAX).toInt(),
+                (-leftStickY * InputState.ANALOG_AXIS_MAX).toInt()
+            )
 
             press(InputButton.LEFT, controller.isButtonPressed(Buttons.DPAD_LEFT) || leftStickX < -LEFT_STICK_THRESHOLD)
             press(InputButton.RIGHT, controller.isButtonPressed(Buttons.DPAD_RIGHT) || leftStickX > LEFT_STICK_THRESHOLD)
@@ -91,7 +99,7 @@ class PortableGameAdapter(
 
     override fun draw() {
         val sdl = getSDLContext()
-        render.beginFrame(sdl.screenWidth, sdl.screenHeight)
+        render.beginFrame(sdl.screenWidth, sdl.screenHeight, supportsWorld3D = false)
         portableGame.draw(render)
         renderer.render(render)
         useSDLContext {

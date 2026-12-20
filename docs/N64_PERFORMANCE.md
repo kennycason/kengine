@@ -9,10 +9,10 @@ Boxxle links **1,332,000 bytes** of PCM. Those are the most concrete places to
 start. For frame rate, measure the cost of the diagnostic overlay and a simpler
 actor before committing to a new renderer or uniform world subdivision.
 
-The comparison builds used copies under the ignored build directory. The
-checked-in generators, games, compiler, host and shipping ROMs are unchanged.
-The measurements below cover compilation, JVM simulation and offline geometry.
-There are **no new emulator or hardware frame-rate results**.
+The original comparison builds used copies under the ignored build directory.
+The size and geometry measurements below cover compilation, JVM simulation
+and offline geometry. A [later emulator check](#4-frame-time-and-memory-on-target)
+uses the generated room to measure heap growth. Hardware results remain open.
 
 ## 1. Baseline and what fits in memory
 
@@ -172,6 +172,70 @@ spaces. Keep collision geometry independent of render LOD.
 
 ## 4. Frame time and memory on target
 
+### Room replay and command transfer
+
+With Kotlin 2.5.0 and `gc=noop`, writing each command field to
+`CPointer<IntVar>[index]` created temporary objects. The linked MIPS code
+had two direct `AllocInstance` calls in each copy loop. In ares v148 a
+scripted 401-frame route alternated D-pad and stick input and reset after
+every return through the doorway. The original host reported 3,152 KiB in
+use at frame 401 and 7,248 of 7,312 KiB at frame 6,924.
+
+The [runtime](../kengine-n64/src/main/kotlin/KengineN64Runtime.kt) now pins two
+integer arrays at startup and fills them with the existing bounded copies.
+The [C host](../kengine-n64/src/main/c/main.c) borrows their addresses until
+cleanup. These arrays replace the C transfer buffers. Neither copy loop
+contains a direct allocation call in the rebuilt ROM. In the instrumented
+room the heap was 2,896 KiB at frame 11,235 with zero bytes of growth between
+the first and 28th lap checkpoints. This covers the tested scene and input
+route. Games that construct strings or objects each frame can still grow.
+
+To repeat the route, run `./kengine-setup/verify.sh --replay` on Apple
+Silicon. Open `kengine-setup/build/replay/sun-court.z64` in ares. This
+[fixture](../kengine-setup/verify/RoomReplay.kt) injects input inside Kotlin
+and adds a status label. The original measurement injected input at the
+joypad decoder in an isolated host copy. Compare the heap across laps
+within a build because the test harness affects the baseline.
+
+The timing overlay now measures short intervals with libdragon's
+`TICKS_READ` and `TICKS_DISTANCE`. Keeping a 64-bit start time live across
+the O32 Kotlin call could add a counter period (about 91,626 ms) to `K`.
+
+### Streamed room test
+
+The [room starter](../kengine-setup/templates/room/BakeRoom.kt) stores Tide
+and Ember as 3,056 and 2,656 bytes in DragonFS. The scene uses five resident
+mesh IDs for the character, crystal and obstacles. The geometry buffer is
+3,056 bytes for both the playable game and the 20-ID stress replay. Each
+additional room needs a 12-byte directory entry in the executable. The
+pack is uncompressed and uses 16-byte alignment.
+
+Two experimental builds timed out in libdragon's RSP queue in ares v148.
+One deleted and recreated the room display list. Another recycled a command
+block. An extra queue wait after list deletion did not resolve the timeout.
+The current path reserves GL display lists for resident meshes. The JVM
+baker groups unsigned 16-bit indices into runs by color for direct drawing.
+This reduced the two-room pack from 10,880 to 5,712 bytes (47.5%) compared
+with the first version's four 32-bit words per triangle. Direct submission
+costs CPU time each frame. Test larger scenes before setting room budgets.
+
+The replay bakes ten copies of each layout and selects a different pair per
+lap. The load count `L` should advance on each gate crossing and at the start
+of each new lap. Compare `H` in the same room after warm-up. Compare `R` on
+entry and steady frames because synchronous DFS reads happen during
+rendering. A missing world or mesh should raise the command drop count.
+The [host test](../kengine-n64/src/test/c/rooms_test.c) checks cache hits,
+short reads, invalid indices and bad batch lengths with a DFS stub.
+
+The compact replay ran through all 20 IDs in ares v148. At frames 198,
+2,717, 4,772 and 5,149 the overlay showed 2,506 KiB used out of 7,314 KiB
+and zero drops. The load counts were 2, 21, 36 and 39. The final checkpoint
+showed **Home with crystal** on the D-pad route. These are snapshots with
+KiB resolution. The run does not establish hardware frame rate or exclude
+growth below the counter's resolution.
+
+### Profiling the platformer
+
 The [historical log](MARIO_N64_PHYSICS.md#performance-baseline-and-overlay)
 recorded about 33 FPS and 30 ms rendering at startup with indexed geometry.
 Use that as history. Retest the current compiler, route and SDK.
@@ -196,10 +260,10 @@ Use that as history. Retest the current compiler, route and SDK.
    queued data lifetimes and measure the next surface wait too.
 4. **Budget the actor and cache.** Compare fixed camera, world only, actor only,
    both, then the replay routes. Count first-use list compilation separately.
-   The cache has 16 mesh entries with no release path. World plus seven poses
-   can occupy eight entries. Entry 17 silently fails to draw. A naive cell per
-   mesh would exhaust it. Add an overflow diagnostic, lifetime per room,
-   shared texture ownership and safe retirement after outstanding work.
+   The resident cache holds 16 meshes. World plus seven poses can occupy
+   eight entries. Entry 17 now counts as a drop. Opaque streamed rooms have
+   a dedicated slot. Textured cells still need explicit shared texture
+   ownership and safe retirement after outstanding work.
    Keep two-sided material exceptions if experimenting with back-face culling.
 5. **Do a competing-backend trial only if needed.** [Tiny3D](https://github.com/HailToDodongo/tiny3d)
    offers BVH culling, animation streaming and a glTF pipeline. Its current

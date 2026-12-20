@@ -62,7 +62,7 @@ private class KengineSwitchRuntime {
 
     fun draw(hostFrame: Int, screenWidth: Int, screenHeight: Int): Int {
         val activeGame = game ?: return -1
-        render.beginFrame(screenWidth, screenHeight)
+        render.beginFrame(screenWidth, screenHeight, supportsWorld3D = false)
         activeGame.draw(render)
         checksum = mix(checksum + render.commandCount, render.droppedCommandCount xor hostFrame)
         return checksum
