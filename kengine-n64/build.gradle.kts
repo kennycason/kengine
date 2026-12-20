@@ -717,9 +717,11 @@ fun registerGameBuildTasks(
     val displayName = extension.displayName.get()
     val updateHz = extension.updateHz.get()
     require(updateHz in 0..60) { "N64 updateHz must be in 0..60" }
+    val realTimeClock = extension.realTimeClock.get()
     val hostFlags = buildList {
         if (updateHz > 0) add("-DKENGINE_N64_UPDATE_HZ=$updateHz")
         if (!extension.showPerformanceOverlay.get()) add("-DKENGINE_N64_HIDE_PERF=1")
+        if (realTimeClock) add("-DKENGINE_N64_RTC=1")
     }
     val mainClass = extension.mainClass.get()
     val taskPrefix = kengineN64TaskPrefix(artifactBaseName)
@@ -732,9 +734,9 @@ fun registerGameBuildTasks(
     val gameSourceProjects = (listOf(gameProject) + extension.gameSourceProjects)
         .distinctBy { it.path }
     gameSourceProjects.forEach { sourceProject ->
-        val commonSrc = sourceProject.file("src/commonMain/kotlin")
-        if (commonSrc.isDirectory) {
-            kotlinSources.add(commonSrc)
+        for (sourceSet in listOf("commonMain", "n64Main")) {
+            val src = sourceProject.file("src/$sourceSet/kotlin")
+            if (src.isDirectory) kotlinSources.add(src)
         }
     }
     val portableAssetExtensions = gameSourceProjects.mapNotNull { sourceProject ->
@@ -768,7 +770,7 @@ fun registerGameBuildTasks(
         group = "n64"
         description = "Generates the storage cinterop definition for $artifactBaseName."
 
-        inputs.file(file("src/main/c/kengine_n64_storage.h"))
+        inputs.files("src/main/c/kengine_n64_storage.h", "src/main/c/kengine_n64_random.h")
         outputs.file(storageDefFile)
 
         doLast {
@@ -777,8 +779,8 @@ fun registerGameBuildTasks(
                 writeText(
                     """
                     package = kengine.n64host
-                    headers = kengine_n64_storage.h
-                    headerFilter = kengine_n64_storage.h
+                    headers = kengine_n64_storage.h kengine_n64_random.h
+                    headerFilter = kengine_n64_storage.h kengine_n64_random.h
                     compilerOpts = -I${file("src/main/c").absolutePath}
                     """.trimIndent() + "\n"
                 )
@@ -1089,7 +1091,7 @@ fun registerGameBuildTasks(
         dependsOn("generate${taskPrefix}StorageInterop")
 
         inputs.file(storageDefFile)
-        inputs.file(file("src/main/c/kengine_n64_storage.h"))
+        inputs.files("src/main/c/kengine_n64_storage.h", "src/main/c/kengine_n64_random.h")
         outputs.file(storageCinteropKlib)
 
         doFirst {
@@ -1479,6 +1481,7 @@ fun registerGameBuildTasks(
                 |SOURCE_DIR=src
                 |BUILD_DIR=build
                 |include ${'$'}(N64_INST)/include/n64.mk
+                |${if (realTimeClock) "N64_ROM_RTC = true" else ""}
                 |
                 |all: $artifactBaseName.z64
                 |.PHONY: all
@@ -1614,6 +1617,7 @@ fun registerGameBuildTasks(
         dependsOn("link${taskPrefix}Elf")
 
         inputs.file(gameElf)
+        inputs.property("realTimeClock", realTimeClock)
         outputs.file(gameZ64)
 
         doFirst {
@@ -1637,6 +1641,12 @@ fun registerGameBuildTasks(
 
     tasks.named(buildTaskName) {
         doLast {
+            if (realTimeClock) {
+                exec {
+                    applyN64Environment(this::environment)
+                    commandLine(mips64Tool("ed64romconfig").absolutePath, "--rtc", gameZ64.get().asFile.absolutePath)
+                }
+            }
             exec {
                 applyN64Environment(this::environment)
                 commandLine(

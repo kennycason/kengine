@@ -53,6 +53,21 @@ A wrapper applies `kengine.n64-game` and sets `mainClass` to a no-argument
 sources. `assetsFrom` imports portable sprites and sound effects. Add individual
 tracks with `music` to control resident PCM size.
 
+### Random worlds
+
+Emulators can repeat the same CPU tick count on every cold boot. For a new
+default world on each launch, set `realTimeClock.set(true)` in `kengineN64`.
+This requests Joybus RTC support in the ROM header. A game can put a
+console-specific entry point in `src/n64Main/kotlin` alongside its shared
+`src/commonMain/kotlin` code. In the console entry point, use
+`Random(kengine.n64host.kengine_n64_session_seed())` once at startup with
+`@OptIn(kotlinx.cinterop.ExperimentalForeignApi::class)`.
+
+The host mixes libdragon entropy with the cartridge time when available.
+Without a clock, deterministic emulators can repeat the initial roll. Keep
+the suggested seed separate from the generator so a player can enter a code
+and revisit that world. Leave the clock disabled for fixed replays.
+
 ### Simulation timing and diagnostics
 
 By default the N64 host updates once per rendered frame and displays performance

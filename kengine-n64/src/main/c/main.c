@@ -2,6 +2,13 @@
 #include <stdbool.h>
 #include <string.h>
 #include <libdragon.h>
+#if __has_include(<entropy.h>)
+#include <entropy.h>
+#endif
+#ifdef KENGINE_N64_RTC
+#include <rtc.h>
+#include <time.h>
+#endif
 #ifdef KENGINE_N64_UPDATE_HZ
 #include "kengine_n64_clock.h"
 #endif
@@ -257,6 +264,23 @@ static void execute_audio_commands(int* commands, int command_count) {
     }
 }
 #endif
+
+/* An emulator can repeat the exact CPU tick count on every cold boot. */
+#ifdef KENGINE_N64_RTC
+static uint32_t boot_seconds;
+#endif
+
+int kengine_n64_session_seed(void) {
+#if __has_include(<entropy.h>)
+    uint32_t seed = getentropy32();
+#else
+    uint32_t seed = (uint32_t)get_ticks();
+#endif
+#ifdef KENGINE_N64_RTC
+    seed ^= boot_seconds;
+#endif
+    return (int)seed;
+}
 
 /* Storage: backed by in-memory slots (EEPROM/SRAM persistence TODO) */
 typedef struct {
@@ -1723,6 +1747,11 @@ int main(void) {
 #endif
     joypad_init();
     timer_init();
+#ifdef KENGINE_N64_RTC
+    /* Joybus needs interrupts to finish clock detection and reads.
+     * Cache the result before Kotlin starts with interrupts masked. */
+    if (rtc_init()) boot_seconds = (uint32_t)time(NULL);
+#endif
 #ifdef KENGINE_N64_SOUND_ASSETS
     kengine_audio_init();
 #endif
