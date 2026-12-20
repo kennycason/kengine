@@ -125,10 +125,11 @@ sdl3/
 
 The build auto-detects the host platform and selects the appropriate Kotlin/Native target:
 - macOS arm64 → `macosArm64()`
-- macOS x64 → `macosX64()`
 - Linux arm64 → `linuxArm64()`
 - Linux x64 → `linuxX64()`
 - Windows → `mingwX64()`
+
+Kotlin 2.5 no longer supports Intel macOS targets.
 
 ## Module Dependency Graph
 

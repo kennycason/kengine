@@ -7,7 +7,7 @@ The `wasm-target` branch exists but contains **zero commits ahead of main**. No 
 ## What Exists Today
 
 - **JS target** is configured in `kengine/build.gradle.kts` (IR mode, browser + nodejs) but does not include SDL3 bindings (cinterop is native-only)
-- **Kotlin/WASM** is supported by Kotlin 2.1.10 via `wasmJs {}` and `wasmWasi {}` targets
+- **Kotlin/WASM** is supported by Kotlin 2.5.0 via `wasmJs {}` and `wasmWasi {}` targets
 
 ## Challenges
 
