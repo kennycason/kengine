@@ -24,6 +24,7 @@ val modules = mutableListOf(
     "kengine-core",
     "kengine",
     "kengine-test",
+    "kengine-setup",
     "kengine-reactive",
     "kengine-3d",
     "kengine-3d-ui",

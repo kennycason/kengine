@@ -1,18 +1,23 @@
 # Kengine Development Guidelines
 
 ## Project Overview
-Kengine is a **Kotlin/Native 2D game engine** built on SDL3. It uses a React-inspired functional hooks architecture for state management and context-based dependency injection. The engine compiles to native binaries on macOS (arm64), Linux (arm64/x64), and Windows (MINGW x64). Kotlin 2.5 no longer supports the Intel macOS target.
+Kengine combines SDL3 desktop 2D, SDL GPU 3D and portable game logic for desktop and opt-in console hosts. See [AGENTS.md](AGENTS.md) for the compiler fork, [architecture](docs/ARCHITECTURE.md) for code patterns and [N64 performance](docs/N64_PERFORMANCE.md) for measured constraints. Kotlin 2.5 no longer supports Intel macOS.
 
 ## Module Structure
 ```
-kengine/              Core engine (graphics, input, entity, UI, maps, particles, math)
+kengine/              Desktop engine and portable adapter
+kengine-core/         PortableGame, input, render, audio and storage contracts
+kengine-math/         Shared math and grids
+kengine-3d*/          SDL GPU, UI, importer and model viewer
+kengine-n64/          libdragon host and ROM tasks
+kengine-nintendo-switch/ libnx host and NRO tasks
 kengine-reactive/     Hooks system (useState, useEffect, useContext, useMemo, useReducer)
 kengine-test/         Fluent assertion testing framework
 kengine-network/      Networking via SDL3_net
 kengine-sound/        Audio synthesis/playback via SDL3_mixer
 kengine-physics/      2D physics via Chipmunk bindings
 kengine-playdate/     Playdate console port (ARM32, blocked: Kotlin/Native can't target Cortex-M7)
-games/                8 example games (antfarm, boxxle, helloworld, hextris, etc.)
+games/                Games, shared gameplay modules and platform launchers
 sdl3/                 SDL3 submodules and build script (build_sdl.sh)
 packaging/            Icons and packaging resources (kengine.icns, kengine.png)
 buildSrc/             Custom Gradle plugins (PlatformConfig, KengineAssetPlugin, SdlDylibPlugin, KenginePackagingPlugin)
@@ -92,7 +97,7 @@ Each module follows this structure:
 
 ## CI/CD
 GitHub Actions (`.github/workflows/build.yml`) runs on push/PR to main:
-- **macOS** (macos-14, arm64): Homebrew + source-built SDL3
+- **macOS** (macos-15, arm64) uses Homebrew SDL3
 - **Linux** (ubuntu-24.04): All SDL3 from source
 - **Windows** (windows-latest, MSYS2): Source-built SDL3 + Konan sysroot patching
 

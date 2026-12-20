@@ -12,14 +12,12 @@ import kotlinx.cinterop.CValue
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.IntVar
 import kotlinx.cinterop.alloc
-import kotlinx.cinterop.convert
 import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.pointed
 import kotlinx.cinterop.ptr
 import kotlinx.cinterop.readValue
 import kotlinx.cinterop.toKString
 import kotlinx.cinterop.value
-import platform.posix.size_t
 import sdl3.ttf.SDL_Color
 import sdl3.ttf.SDL_CreateTextureFromSurface
 import sdl3.ttf.SDL_DestroySurface
@@ -30,13 +28,15 @@ import sdl3.ttf.SDL_RenderTexture
 import sdl3.ttf.SDL_Surface
 import sdl3.ttf.TTF_CloseFont
 import sdl3.ttf.TTF_GetStringSize
+import sdl3.ttf.TTF_RenderText_Blended
 import sdl3.ttf.TTF_RenderText_Solid
 
 @OptIn(ExperimentalForeignApi::class)
 class Font(
     val name: String,
     val font: CPointer<cnames.structs.TTF_Font>,
-    val fontSize: Float
+    val fontSize: Float,
+    private val smooth: Boolean = false
 ) : Logging {
     private val surfaceCache = mutableMapOf<String, CPointer<SDL_Surface>>()
 
@@ -50,7 +50,8 @@ class Font(
             val result = TTF_GetStringSize(
                 font = font,
                 text = text,
-                length = text.length.convert<size_t>(),
+                // SDL accepts zero for a null-terminated UTF-8 string.
+                length = 0u,
                 w = width.ptr,
                 h = height.ptr
             )
@@ -228,11 +229,11 @@ class Font(
         r: UByte, g: UByte, b: UByte, a: UByte
     ): CPointer<SDL_Surface> {
         val sdlColor = toSDLColor(r, g, b, a)
-        return TTF_RenderText_Solid(
-            font, text,
-            fg = sdlColor,
-            length = text.length.convert<size_t>()
-        ) ?: throw IllegalStateException("Failed to render text: ${SDL_GetError()?.toKString()}")
+        return if (smooth) {
+            TTF_RenderText_Blended(font, text, 0u, sdlColor)
+        } else {
+            TTF_RenderText_Solid(font, text, 0u, sdlColor)
+        } ?: throw IllegalStateException("Failed to render text: ${SDL_GetError()?.toKString()}")
     }
 
     private fun toSDLColor(r: UByte, g: UByte, b: UByte, a: UByte): CValue<SDL_Color> {

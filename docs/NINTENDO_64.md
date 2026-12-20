@@ -1,13 +1,16 @@
-# Nintendo 64 Work
+# Nintendo 64 development
 
-This document tracks two related Nintendo 64 efforts in Kengine:
+Kengine builds N64 homebrew ROMs with a custom Kotlin/Native compiler and a
+libdragon C host. The desktop SDL GPU demos and the N64 renderer share ideas,
+math and offline source assets. Their runtime rendering APIs differ.
 
-- The N64-inspired 3D platformer stack: a reusable late-1990s console-style gameplay, camera, animation, collision, asset, and renderer baseline.
-- The longer-range Kotlin/Native target work: extending the current Kengine Kotlin/Native Nintendo Switch compiler branch and build-harness approach so it can eventually support a Nintendo 64 target too.
-
-The goal is not to ship ROMs, proprietary SDK content, or an emulator in this repo. The goal is to keep the game-facing N64-style work productive on desktop while we separately investigate whether our Kotlin/Native fork and portable runtime architecture can target actual N64 homebrew-style builds.
-
-For the current `games/mario-n64` hardware-rendering audit and the concrete plan for grounded movement, jumping, and collision, see [Mario N64 Physics Follow-Up](MARIO_N64_PHYSICS.md).
+- [Build commands](#build-commands) cover the four game targets and prerequisites.
+- [First frame](examples/first-frame/README.md#build-an-n64-rom) builds a game from a separate directory without a settings edit.
+- [Performance study](N64_PERFORMANCE.md) covers memory, asset packing, visibility,
+  presentation, storage limits and proposed benchmarks.
+- [Platformer physics notes](MARIO_N64_PHYSICS.md) record earlier controller,
+  rendering and ABI experiments. Treat historical timings as checkpoints.
+- [Architecture](ARCHITECTURE.md) covers portable command layout and host differences.
 
 ## Current Direction
 
@@ -30,17 +33,35 @@ Kengine maintains [its own Kotlin fork](https://github.com/kennycason/kengine-ko
 
 The earlier separate `kengine-kotlin-n64` and Switch checkouts have been superseded by the unified fork. Compiler paths are configured in `kengine-kotlin/local.properties`; preserve both targets and their runtime/toolchain changes when updating the fork's upstream Kotlin base. See [Kengine Kotlin Fork](../kengine-kotlin/README.md).
 
-### Portable 2D Hardware Track
+### Game and renderer paths
 
-`games:boxxle-n64` is the first real game-facing N64 ROM wrapper. It imports shared gameplay and assets from `games:boxxle-core`, proving the same `PortableGame` command-buffer surface used by desktop/Switch can also feed the N64 host path. The initial N64 target uses sprite-sheet rendering and SFX; large desktop music assets stay in the core catalog for desktop/Switch but are intentionally ignored by the N64 asset import until compressed or streamed music is designed.
+For a separate game repository on Apple Silicon, launch [Kengine Setup](../kengine-setup/README.md)
+with `./gradlew :kengine-setup:run` and enable Nintendo 64. From the new game
+directory, `./build-n64.sh` builds the portable 2D starter using the same
+backend as the in-tree games. The ROM lands in the game's `build/n64/` directory.
 
-### N64 3D Foundation Probe
+| Module | What it exercises |
+|---|---|
+| [boxxle-n64](../games/boxxle-n64/build.gradle.kts) | Delegates to `boxxle-core` with N64 timing. Imports sprites and effects and explicitly adds the main music track |
+| [snake-n64](../games/snake-n64/) | Software-projected wireframe game through the 2D command buffer |
+| [n64-demo](../games/n64-demo/README.md) | OBJ/MTL model lab, software projection, asset preflight and sound |
+| [mario-n64](../games/mario-n64/build.gradle.kts) | Baked meshes, collision grid, pose selection and the libdragon GL renderer |
 
-`games:n64-demo` now carries the first N64 3D gameplay probe: a wireframe 3D shape-snake game that projects `Vec3` geometry into the existing 2D command buffer. This is intentionally not a final renderer. It proves camera math, projection, shape definitions, movement, pickup spawning, growth, and command-budget discipline before we add RDP/RSP-specific 3D rendering paths.
+A wrapper applies `kengine.n64-game` and sets `mainClass` to a no-argument
+`PortableGame` implementation. `gameSourceProject` adds another project's common
+sources. `assetsFrom` imports portable sprites and sound effects. Add individual
+tracks with `music` to control resident PCM size.
+
+The Docker staging task detects a game header at
+`src/main/c/kengine_n64_world_mesh.h` and enables the GL and RDPQ paths.
+Emit a clear, one `drawWorld3D`, then `drawMesh3D` instances and 2D HUD commands.
+The host uses the first valid world and draws the later instances with that
+camera and depth buffer. Earlier 2D commands other than the clear are skipped.
+The software world fallback cannot draw transformed mesh instances.
 
 ## Working Principles
 
-- Keep runtime assets in GLB, GLTF, or OBJ. Source formats such as FBX, USD, and USDZ should be exported outside the runtime before Kengine loads them.
+- Desktop runtime models use GLB, GLTF or OBJ. Bake N64 geometry offline. Source formats such as FBX, USD, and USDZ should be exported outside the runtime before Kengine loads them.
 - Keep the runtime loader small and predictable. Do not add Blender, Assimp, FBX SDK, or USD dependencies to game runtime code.
 - Keep the N64 work game-facing first. Features should be proven in `games:mario-3d` or the model viewer before becoming reusable engine APIs.
 - Prefer clear low-poly, readable silhouettes, simple lighting, chunky textures, and stable controls over high-fidelity rendering.
@@ -48,7 +69,7 @@ The earlier separate `kengine-kotlin-n64` and Switch checkouts have been superse
 - Keep the Kotlin/Native target work opt-in and machine-local, following the Switch model. Normal Kengine builds must continue to use the stock Kotlin Gradle plugin.
 - Do not destabilize `switch_arm64` while experimenting with an N64 target. Shared fork/tooling changes should make both targets easier to maintain.
 - Keep any real N64 backend on the portable `:kengine-core` surface first. Do not depend on SDL, desktop `:kengine`, or modern GPU APIs for the hardware-target path.
-- Treat a standalone `kengine-n64` or `kengine-nintendo-64` module as acceptable, even if it is separated from desktop Kengine and Switch internals. Reuse should be earned by constraints, not forced.
+- Keep libdragon, C interop, ABI support and ROM packaging in `:kengine-n64`.
 - Keep shared math in `:kengine-math` so low-level renderer, model, collision, and command-buffer code can use the same types without depending on SDL or desktop engine modules.
 - Use software-projected wireframe demos as cheap N64 3D design probes, then promote only the stable parts into reusable N64 renderer code.
 
@@ -66,11 +87,11 @@ HLE RSP plugins (like mupen64plus's default `rsp-hle`) work by recognizing speci
 | **simple64** | LLE (parallel-rsp/parallel-rdp) | Works | Also accurate. Good alternative to ares. |
 | **mupen64plus** (default plugins) | HLE | Black screen | Default `rsp-hle` does not recognize libdragon microcode. |
 | **mupen64plus** (parallel plugins) | LLE | Works | Requires `mupen64plus-rsp-parallel` and `mupen64plus-video-parallel` plugins (not in standard Homebrew package). |
-| **Real N64 hardware** (EverDrive 64, 64drive) | N/A | Works | The ground truth. libdragon is designed and tested against real hardware. |
+| **Real N64 hardware** (EverDrive 64, 64drive) | N/A | Test per build | Verify console RAM configuration and flashcart save settings. |
 
 ### Why This Matters
 
-The black screen on mupen64plus does NOT indicate a broken ROM. Commercial N64 games used Nintendo's proprietary microcodes which HLE plugins know about. Homebrew with custom microcodes (all modern libdragon output) requires LLE — actual instruction-by-instruction emulation of the RSP hardware. Any ROM that runs on ares or simple64 will run on real N64 hardware via a flashcart.
+The black screen on mupen64plus does NOT indicate a broken ROM. Commercial N64 games used Nintendo's proprietary microcodes which HLE plugins know about. Homebrew with custom microcodes (all modern libdragon output) requires LLE — actual instruction-by-instruction emulation of the RSP hardware. Check memory size, cache coherency, timing, input, audio and saves on a real console before claiming hardware compatibility.
 
 ## Current Assets
 
@@ -148,7 +169,7 @@ python3 tools/extract_glb_animations.py "$HOME/code/mario64-assets/assets/models
 
 - Keep `Vec2` and `Vec3` as the preferred public names for common vector math.
 - Keep longer `Vector2` and `Vector3` names only as compatibility aliases unless a future API has a strong readability reason.
-- Move repeated 3D math into `:kengine-math` only when it is useful to both desktop 3D and eventual N64/backend code.
+- Move repeated 3D math into `:kengine-math` only when it is useful to both desktop 3D and N64 host or gameplay code.
 - Add matrix and rotation types incrementally as renderer work demands them: start with `Mat4` extraction or a new common matrix type only after the N64 3D probes need transforms outside `:kengine-3d`.
 - Keep target-specific renderer structures separate when hardware constraints make reuse awkward; shared math should support both paths without forcing one renderer abstraction.
 
@@ -174,21 +195,15 @@ python3 tools/extract_glb_animations.py "$HOME/code/mario64-assets/assets/models
 - Keep the 3D stack native-first until the renderer and asset story are stable.
 - Verify Linux and Windows SDL GPU shader artifact paths after Metal is solid.
 - Keep shader generation backend-aware: Metal now, SPIR-V and DXIL when the cross-compilation workflow is wired.
-- Keep the Switch backend runtime separate from the N64-style 3D desktop work, but reuse the Switch Kotlin/Native target-branch and build-harness lessons for the eventual N64 target.
+- Keep the Switch and N64 hosts independent while preserving both targets in the unified compiler.
 
-### 10. Kotlin/Native Nintendo 64 Target
+### 10. Kotlin/Native Nintendo 64 target
 
-- Create a separate local Kotlin fork for N64 target work, expected at a sibling path such as `~/code/kengine-kotlin-n64`.
-- Keep the N64 Kotlin fork as a sibling checkout, not a repository submodule.
-- Do not merge the Switch and N64 Kotlin forks yet. Consider a future unified `kengine-kotlin-console` repository only after target-specific patches and shared patches are obvious.
-- Decide the N64 target name, target architecture descriptor, ABI details, linker flow, runtime memory model assumptions, and C host/toolchain before adding real Gradle build tasks.
-- Add the N64 target to the N64 Kotlin fork only after the target descriptor and runtime artifact path are clear.
-- Build runtime and stdlib artifacts for the N64 target using the same kind of explicit fork-local dist flow now used for `switch_arm64`.
-- Create an opt-in Kengine harness, likely a future `kengine-nintendo-64` module guarded by `-Pkengine.enableNintendo64=true`, with disabled stubs when the flag is absent.
-- Start with a tiny Kotlin/Native static-library probe called from a C host before attempting a game loop.
-- Move from the probe to the portable `:kengine-core` command-buffer model: input, update, render commands, audio commands, and storage records where feasible.
-- Treat 2D command-buffer output as the first hardware target. Any real N64 3D rendering path comes after compiler/runtime, host startup, display, input, and asset conversion are stable.
-- Keep the Switch and N64 build harnesses similar where useful, but do not force one module to own both platforms if separate host code keeps things simpler.
+- Use the [fork workflow](../kengine-kotlin/README.md) and explicitly select `n64_mips32`.
+- Preserve the O32 Kotlin archive, O32 support objects and O64 host boundary.
+  Kotlin variadic formatting uses dedicated adapters. The host keeps libc calls.
+- Check long-lived allocations with `gc=noop`, especially text, saves and level transitions.
+- Compare a saved input trace, link map and boot behavior across compiler revisions.
 
 ## Milestones
 
@@ -221,37 +236,40 @@ python3 tools/extract_glb_animations.py "$HOME/code/mario64-assets/assets/models
 - Shader artifacts are generated for the relevant SDL GPU backends.
 - Rendering, input, audio, asset loading, and cleanup are stable enough for longer play sessions.
 
-### Milestone 6: Kotlin/Native N64 Target Feasibility
+### Milestone 6 — Console reliability
 
-- The separate N64 Kotlin fork has a documented plan for an N64 target descriptor, runtime artifacts, and compiler-dist output.
-- `kengine-kotlin-n64` can build or at least probe the chosen N64 target without changing the working Switch fork.
-- The target work has a clear non-SDL portable runtime boundary based on `:kengine-core`.
+Keep all four game ROMs building with the same compiler used by Switch.
+Record real hardware results separately from emulator boots and offline tests.
+For measurements and follow-ups see the [N64 performance study](N64_PERFORMANCE.md).
 
-### Milestone 7: Nintendo 64 Host Probe
+## Build commands
 
-- A future opt-in N64 harness can compile a tiny Kotlin/Native static library for the chosen N64 target.
-- A minimal C host can call into that static library.
-- The probe has clear build, link, package, and emulator/hardware validation notes.
-- Only after that probe works do we attempt portable input, render commands, audio commands, or a real game.
+Use JDK 17, the [console compiler distribution and local properties](../kengine-kotlin/README.md),
+the matching LLVM tools, FFmpeg for sprite/audio conversion and a Docker daemon
+that can run `linux/amd64` images. The default SDK volume is
+`kengine-n64-toolchain`. A compatible cached image and SDK can run offline.
+The `runN64` tasks use macOS `open -a ares`. Elsewhere load the built file
+in a suitable emulator.
 
-## Build Commands
+### Check setup and game registration
 
-### Prerequisites
-
-- Docker Desktop (with Rosetta 2 enabled on Apple Silicon for x86 emulation)
-- ares emulator: `brew install --cask ares-emulator`
-
-### C-Only ROM (no Kotlin, pure libdragon)
-
-```shell
-# Build the ROM via Docker
-./gradlew :kengine-n64:buildN64COnlyZ64 -Pkengine.enableNintendo64=true
-
-# Build and launch in ares
-./gradlew :kengine-n64:runN64COnly -Pkengine.enableNintendo64=true
+```sh
+./gradlew -Pkengine.enableNintendo64=true \
+  :kengine-n64:validateN64KotlinToolchain :kengine-n64:n64GameInfo
+sh kengine-n64/test-runtime-stubs.sh
 ```
 
-The C-only ROM is built inside Docker using the libdragon toolchain. The Docker volume `kengine-n64-toolchain` persists the built SDK across builds. The output ROM is at `kengine-n64/n64-build/kengine-n64-c-only.z64`.
+### Model lab and 3D platformer
+
+```sh
+./gradlew :games:n64-demo:preflightN64DemoAssets :games:mario-n64:jvmTest
+./gradlew -Pkengine.enableNintendo64=true \
+  :games:n64-demo:buildN64Z64 :games:mario-n64:buildN64Z64
+```
+
+For the GL sample edit the generator in `games/mario-n64/build.gradle.kts`.
+Run `:games:mario-n64:generateMario64ModelAssets` through Gradle and review
+the generated model metadata, collision tables and C mesh header together.
 
 ### Boxxle N64 ROM
 
@@ -260,7 +278,7 @@ The C-only ROM is built inside Docker using the libdragon toolchain. The Docker 
 open -a ares games/boxxle-n64/build/n64/boxxle-n64.z64
 ```
 
-`games:boxxle-n64` imports portable source and assets from `games:boxxle-core`. N64 currently embeds the sprite sheet and `finish.wav`; desktop music remains desktop/Switch-oriented until a compressed or streamed N64 music path exists.
+The wrapper includes the tile sheet, `finish.wav` and `main.wav`. It leaves the title music out.
 
 ### Snake 64 ROM
 
@@ -268,7 +286,7 @@ open -a ares games/boxxle-n64/build/n64/boxxle-n64.z64
 ./gradlew :games:snake-n64:runN64 -Pkengine.enableNintendo64=true
 ```
 
-`games:snake-n64` is the first standalone N64 3D shape-snake game probe. It uses software-projected wireframe shapes through the portable 2D command buffer while we build toward a proper N64 3D renderer path.
+`games:snake-n64` is the first standalone N64 3D shape-snake game probe. It uses software-projected wireframe shapes through the portable 2D command buffer.
 
 <img src="../games/snake-n64/screenshot.png" width="65%" />
 
@@ -276,61 +294,18 @@ Controls: Stick/D-pad Left/Right steer, Up/A climb, Down/B dive, C-Up/C-Down zoo
 
 [Watch the Snake 64 demo on YouTube](https://youtu.be/ylaNiM8IkDs)
 
-### Manual Docker Build (without Gradle)
+## Module layout
 
-```shell
-# First time: pull the image (requires --platform on Apple Silicon)
-docker pull --platform linux/amd64 ghcr.io/dragonminded/libdragon:latest
+| Path | Responsibility |
+|---|---|
+| [KengineN64GamePlugin](../buildSrc/src/main/kotlin/KengineN64GamePlugin.kt) | Per-game `buildN64Z64` and macOS `runN64` |
+| [Backend Gradle tasks](../kengine-n64/build.gradle.kts) | Game discovery, converters, Kotlin archive, bridge and Docker staging |
+| [Kotlin runtime](../kengine-n64/src/main/kotlin/KengineN64Runtime.kt) | Decode input, step the game and copy render/audio commands |
+| [Storage](../kengine-n64/src/main/kotlin/KengineN64Storage.kt) | Kotlin adapter for the C host's volatile slots |
+| [Host](../kengine-n64/src/main/c/main.c) | libdragon startup, display, controllers, audio, storage and rendering |
+| [Mesh types](../kengine-n64/src/main/c/kengine_n64_world_mesh_types.h) | Generated geometry and material contract |
+| [Support objects](../kengine-n64/src/main/c/stubs/) | O32 runtime, C++ and formatting adapters |
 
-# Build
-docker run --rm --platform linux/amd64 \
-  -v kengine-n64-toolchain:/n64_toolchain \
-  -v $(pwd)/kengine-n64/n64-build:/build \
-  -w /build -e N64_INST=/n64_toolchain \
-  ghcr.io/dragonminded/libdragon:latest make -j4
-```
-
-### Running ROMs
-
-```shell
-# ares (recommended, LLE — works with modern libdragon)
-open -a ares kengine-n64/n64-build/kengine-n64-c-only.z64
-```
-
-## Module Layout
-
-```
-kengine-n64/
-  build.gradle.kts            # Gradle build with Docker integration, opt-in via -Pkengine.enableNintendo64=true
-  n64-build/                   # Standalone C-only build directory (Docker + Makefile)
-    src/main.c                 # C-only demo (modern libdragon API)
-    Makefile                   # libdragon n64.mk Makefile
-  src/main/c/
-    main.c                     # Full C host (C-only + Kotlin-linked modes, modern libdragon API)
-    kengine_n64_storage.h      # Storage C ABI for Kotlin cinterop
-  src/main/kotlin/
-    KengineN64Runtime.kt       # Kotlin runtime (command buffer bridge)
-    KengineN64Storage.kt       # Kotlin storage wrapper
-    N64Hello.kt                # Probe functions
-  setup-n64-build-macos.sh     # Alternative: native toolchain install (not recommended)
-```
-
-## Near-Term TODO
-
-1. ~~Create or document the separate local `kengine-kotlin-n64` fork strategy.~~ Done: `kengine-kotlin/setup-n64-kotlin-fork.sh`
-2. ~~Sketch the future standalone `kengine-n64` module boundary and opt-in Gradle property.~~ Done: `kengine-n64/build.gradle.kts` with `-Pkengine.enableNintendo64=true`
-3. ~~Build a working C-only N64 ROM via Docker.~~ Done: `buildN64COnlyZ64` task produces working .z64
-4. ~~Validate ROM in emulator.~~ Done: verified in ares with controller input, rendering, and text
-5. Decide the first N64 target feasibility questions: target name, architecture descriptor, ABI/toolchain, runtime artifact path.
-6. Prove a tiny Kotlin/Native static-library target path before expanding any Kengine libraries.
-7. ~~Ship the first portable game-facing N64 ROM wrapper.~~ Done: `games:boxxle-n64`
-8. ~~Create the first `:kengine-math` module and move shared `Vec2` / `Vec3` ownership there.~~ Done.
-9. ~~Start the N64 3D renderer path incrementally with a wireframe shape-snake probe in `games:n64-demo`.~~ Done.
-10. Keep `games:mario-3d` green after the recent engine extractions.
-11. Continue the N64 3D renderer path incrementally: better primitive shapes, camera math, rotation/transforms, then model data.
-12. Add richer collision: slope limits, ledges, world bounds, and clearer debug overlays.
-13. Add camera preset/save controls to `kengine-3d-model-viewer`.
-14. Define the first explicit N64-style render preset.
-15. Tighten asset health reporting for bundled Mario, Bowser, Goomba, Ridley, and Battlefield models.
-16. Add small deterministic tests around movement state transitions and collision helpers.
-17. Update this document whenever a workstream graduates into `docs/KENGINE_3D_PLAN.md`, `docs/NINTENDO_SWITCH.md`, or a reusable engine API.
+Find finished ROMs at `games/<module>/build/n64/<artifact>.z64`.
+The Docker staging directory, generated factory and KLIBs are disposable
+outputs under `kengine-n64/build/n64/games/<artifact>/`.

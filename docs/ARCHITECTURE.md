@@ -2,9 +2,94 @@
 
 ## Overview
 
-Kengine is a Kotlin/Native 2D game engine built on SDL3. It uses a **functional, hooks-based architecture** inspired by React for state management and a **context-based dependency injection** pattern for subsystem access.
+Kengine has a portable Kotlin layer, two desktop renderers and two experimental console hosts.
+Choose the entry point based on where the game will run.
 
-## Core Loop
+| Goal | Start here | Boundary |
+|---|---|---|
+| New project on Apple Silicon | [Kengine Setup](../kengine-setup/README.md) | A Kengine desktop app generates a separate Gradle root from First frame |
+| Desktop 2D with sprites, scenes or UI | [Hello World](../games/helloworld/src/nativeMain/kotlin/HelloWorldLauncher.kt) | `Game`, SDL renderer, contexts and hooks |
+| Portable 2D | [First frame](examples/first-frame/README.md), [Boxxle core](../games/boxxle-core/), [desktop launcher](../games/boxxle-desktop/src/nativeMain/kotlin/BoxxleLauncher.kt) | `PortableGame` in common Kotlin, separate host for input and presentation |
+| Desktop 3D | [GPU demo](../games/kengine-3d-demos/src/nativeMain/kotlin/Kengine3dDemosLauncher.kt), [viewer](../kengine-3d-model-viewer/README.md) | `RenderBackend.SDL_GPU_3D`, `GpuContext`, GPU resources |
+| N64 | [Boxxle wrapper](../games/boxxle-n64/build.gradle.kts), [3D sample](../games/mario-n64/), [build guide](NINTENDO_64.md) | Direct Kotlin/Native compilation, static archive, libdragon host |
+| Switch | [Hextris wrapper](../games/hextris-switch/build.gradle.kts), [build guide](NINTENDO_SWITCH.md) | Direct Kotlin/Native compilation, static archive, libnx host |
+
+## Portable frame contract
+
+[PortableGame](../kengine-core/src/commonMain/kotlin/com/kengine/PortableGame.kt)
+owns game state. The host attaches storage and reuses input and command buffers.
+For a headless test, use the same ordering as the host.
+
+```kotlin
+val input = InputState()
+val audio = AudioContext(16)
+val render = RenderContext(512)
+game.attachStorage(InMemoryPortableStorage())
+try {
+    input.reset()
+    input.set(InputButton.RIGHT)
+    game.update(input)
+    audio.beginFrame()
+    game.audio(audio)
+    render.beginFrame(320, 240)
+    game.draw(render)
+    check(render.droppedCommandCount == 0 && audio.droppedCommandCount == 0)
+    // Inspect values and text here, before the next beginFrame.
+} finally {
+    game.cleanup()
+}
+```
+
+Advance state in `update`. Consume queued sounds in `audio`. Capture the
+previous button mask or copy input if it must survive the tick. Hosts reset
+the same input object. Use stable `RenderAssetId` and `AudioAssetId` values.
+In-memory test storage does not simulate console capacity or persistence.
+
+| Host | Default render / audio slots | Rendering |
+|---|---:|---|
+| [Desktop adapter](../kengine/src/nativeMain/kotlin/com/kengine/PortableGameAdapter.kt) | 256 / 32 | Portable SDL 2D. Supply an audio sink for sound |
+| [Switch](../kengine-nintendo-switch/src/main/kotlin/KengineSwitchRuntime.kt) | 1,024 / 32 | Portable framebuffer 2D |
+| [N64](../kengine-n64/src/main/kotlin/KengineN64Runtime.kt) | 512 / 16 | CPU 2D or libdragon GL world and meshes with 2D overlay |
+
+For command changes, start with [RenderCommandBuffer](../kengine-core/src/commonMain/kotlin/com/kengine/render/RenderCommandBuffer.kt)
+or [AudioCommandBuffer](../kengine-core/src/commonMain/kotlin/com/kengine/audio/AudioCommandBuffer.kt).
+Render records are eight integers with text indexed separately. Audio records
+are four integers. Test packing, invalid input and overflow, then check the
+[SDL renderer](../kengine/src/nativeMain/kotlin/com/kengine/render/RenderContextSdlRenderer.kt),
+[Switch C host](../kengine-nintendo-switch/src/main/c/main.c) and
+[N64 C host](../kengine-n64/src/main/c/main.c). An accepted command in Kotlin
+can still be ignored by a host. See [known differences](FRAMEWORK_REVIEW.md#3-strengthen-the-portable-game-loop).
+
+### Desktop 3D lifetime
+
+Create the game context with `renderBackend = RenderBackend.SDL_GPU_3D`. Inside
+it use `useContext(GpuContext.create(sdl), cleanup = true)`. Track owned
+resources in `GpuResourceScope3D`, keep borrowed caches alive for all users
+and clean up the scope in `finally` before the GPU context exits. Update the
+camera, transforms and animation, call `scene.prepareForDraw()` before the
+render pass, then submit with `gpu.render(enableDepth = true) { frame -> … }`.
+Keep `GpuFrame` inside the callback. Use `kengine-3d-ui` for GPU windows.
+The [3D plan](KENGINE_3D_PLAN.md#current-implementation) describes loaders
+and skinning. N64 instead consumes offline-baked geometry through commands.
+
+### Sharing 3D gameplay
+
+Keep the two presentation paths independent. The desktop GPU scene owns
+materials, skeletons, passes and GPU resource lifetimes. A small N64 game API
+can wrap the existing `drawWorld3D` and `drawMesh3D` calls in [RenderContext](../kengine-core/src/commonMain/kotlin/com/kengine/render/RenderContext.kt).
+Start with one camera and a baked room, then submit visible mesh instances
+and finish with a 2D HUD. Reuse buffers and report rejected draws. This is
+a proposed boundary. The portable SDL adapter currently skips these 3D commands.
+
+Use a small original room on both hosts to decide what belongs in common code.
+Replay the same inputs through a slope, a landing and a doorway. Compare player
+position, ground contact, active room and visible asset IDs at each tick.
+Let each renderer map those IDs to its own assets. Document units, axes,
+angle conventions and mesh scale at the adapter before sharing transforms.
+Promote collision queries and asset metadata when both games need the same
+behavior. Keep camera policy, movement rules and inventory in each game.
+
+## Desktop GameRunner loop
 
 ```
 GameRunner(frameRate = 60) { MyGame() }
@@ -17,7 +102,7 @@ GameRunner(frameRate = 60) { MyGame() }
 
 ### Game Interface
 
-Every game implements three methods:
+The desktop `GameRunner` accepts this interface.
 
 ```kotlin
 interface Game {
@@ -57,19 +142,21 @@ GameContext (singleton, owns all subsystems)
 
 ### Accessing Contexts
 
-Two patterns for context access:
+`createGameContext` owns teardown. The loop borrows the context and
+`GameRunner` calls the game's cleanup in `finally`. Register optional contexts
+once with `registerContext`. Ordinary `useXxxContext` calls borrow by default.
 
 ```kotlin
-// Block-scoped (preferred) — auto-cleanup support
+// During resource initialization
 useGameContext {
     useSpriteContext {
-        addSprite("player", "assets/player.png")
+        addSpriteFromFilePath("player", "assets/player.png")
     }
 }
 
 // Direct access (for one-off reads)
 val clock = getClockContext()
-val dt = clock.deltaTime
+val dt = clock.deltaTimeSec
 ```
 
 ## Hooks System (kengine-reactive)
@@ -134,13 +221,14 @@ Kotlin 2.5 no longer supports Intel macOS targets.
 ## Module Dependency Graph
 
 ```
-games/*
-└── kengine (core)
-    ├── kengine-reactive (hooks)
-    └── (optional) kengine-sound, kengine-physics, kengine-network
+portable game logic → kengine-core → kengine-math
+desktop launcher → kengine → kengine-core + kengine-reactive
+desktop add-ons → kengine-sound / kengine-physics / kengine-network
+desktop GPU apps → kengine-3d-ui (optional) → kengine-3d → kengine
+console build → game sources + core/math + host bridge → native archive
+native archive + C host + assets → .z64 (N64) or .nro (Switch)
 
-kengine-test (test utilities, used by all module tests)
-kengine-playdate (standalone, ARM32 target)
+kengine-test provides test utilities. Playdate remains experimental and opt-in.
 ```
 
 ## Key Design Decisions

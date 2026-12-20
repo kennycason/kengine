@@ -23,6 +23,7 @@ import sdl3.SDL_EVENT_MOUSE_BUTTON_DOWN
 import sdl3.SDL_EVENT_MOUSE_BUTTON_UP
 import sdl3.SDL_EVENT_MOUSE_MOTION
 import sdl3.SDL_EVENT_QUIT
+import sdl3.SDL_EVENT_TEXT_INPUT
 import sdl3.SDL_Event
 import sdl3.SDL_PollEvent
 
@@ -31,7 +32,7 @@ class SDLEventContext private constructor() : Context(), Logging {
     private val subscribers = mutableMapOf<EventType, MutableList<(SDL_Event) -> Unit>>()
 
     enum class EventType {
-        QUIT, KEYBOARD, MOUSE, CONTROLLER
+        QUIT, KEYBOARD, MOUSE, CONTROLLER, TEXT_INPUT
     }
 
     companion object {
@@ -80,6 +81,7 @@ class SDLEventContext private constructor() : Context(), Logging {
         val eventType = when (event.type) {
             SDL_EVENT_KEY_DOWN,
             SDL_EVENT_KEY_UP -> EventType.KEYBOARD
+            SDL_EVENT_TEXT_INPUT -> EventType.TEXT_INPUT
 
             SDL_EVENT_MOUSE_BUTTON_DOWN,
             SDL_EVENT_MOUSE_BUTTON_UP,

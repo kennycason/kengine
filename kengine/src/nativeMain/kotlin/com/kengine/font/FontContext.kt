@@ -24,7 +24,7 @@ class FontContext : Context(), Logging {
         }
     }
 
-    fun addFont(fontName: String, fontFilePath: String, fontSize: Float): Font {
+    fun addFont(fontName: String, fontFilePath: String, fontSize: Float, smooth: Boolean = false): Font {
         val fullFontFilePath = File.resolveAssetPath(fontFilePath)
         if (!File.isExist(fullFontFilePath)) {
             throw IllegalStateException("Font file does not exist at $fullFontFilePath")
@@ -40,7 +40,8 @@ class FontContext : Context(), Logging {
                 name = fontName,
                 font = TTF_OpenFont(fullFontFilePath, fontSize)
                     ?: throw IllegalStateException("Failed to load font at $fullFontFilePath: ${SDL_GetError()?.toKString()}"),
-                fontSize = fontSize
+                fontSize = fontSize,
+                smooth = smooth
             )
             return fontCache.getValue(key)
         } catch (e: Exception) {

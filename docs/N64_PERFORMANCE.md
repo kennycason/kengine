@@ -1,0 +1,268 @@
+# N64 performance study
+
+2026-12-19 · Kengine `b1c5723` · compiler fork `07273e530ab7` · Kotlin 2.5.0 ·
+libdragon preview [69d4326](https://github.com/DragonMinded/libdragon/tree/69d432683cfed9f572fda927fb93053c0f6d8945) · GCC 14.4.0
+
+**First recover memory, then measure a moving scene.** Two isolated builds
+reduced the 3D sample's linked size by **245,628 bytes (18.2%)** together.
+Boxxle links **1,332,000 bytes** of PCM. Those are the most concrete places to
+start. For frame rate, measure the cost of the diagnostic overlay and a simpler
+actor before committing to a new renderer or uniform world subdivision.
+
+The comparison builds used copies under the ignored build directory. The
+checked-in generators, games, compiler, host and shipping ROMs are unchanged.
+The measurements below cover compilation, JVM simulation and offline geometry.
+There are **no new emulator or hardware frame-rate results**.
+
+## 1. Baseline and what fits in memory
+
+The [game task](../buildSrc/src/main/kotlin/KengineN64GamePlugin.kt) builds a
+Docker staging tree in `kengine-n64/build/n64/games/<artifact>/docker-build`.
+The final ROM is copied to `games/<module>/build/n64/`. Inspect the matching
+uncompressed ELF before drawing conclusions from a compressed, aligned ROM.
+
+| Current game | ROM bytes | Linked bytes¹ | Static span² | 4 MiB minus span and surfaces³ |
+|---|---:|---:|---:|---:|
+| Boxxle | 1,785,856 | 2,348,768 | 2,349,432 | 1,384,072 |
+| 3D platformer (`mario-n64`) | 720,896 | 1,348,440 | 1,349,112 | 2,230,792 |
+| N64 model demo | 671,744 | 1,042,092 | 1,042,760 | 2,690,744 |
+| Snake | 425,984 | 738,180 | 738,840 | 2,994,664 |
+
+1. GNU `size` sums text, data and BSS. Debug information on disk is excluded.
+2. Highest `PT_LOAD` virtual end including `p_memsz`, minus `0x80000000`.
+   This includes alignment gaps.
+3. The host requests three 320×240×16-bit color buffers (460,800 bytes) and
+   the GL scene uses one 153,600-byte depth surface. This is an **upper bound**
+   before stacks, heaps, SDK reservations, compiled lists, texture copies,
+   audio buffers and allocations. It does not establish 4 MiB compatibility.
+   Record `get_memory_size()`, actual heap and a high-water mark separately on
+   4 MiB and 8 MiB systems. See [libdragon system](https://github.com/DragonMinded/libdragon/blob/69d432683cfed9f572fda927fb93053c0f6d8945/include/n64sys.h)
+   and [display](https://github.com/DragonMinded/libdragon/blob/69d432683cfed9f572fda927fb93053c0f6d8945/include/display.h).
+
+### Reproduce the baseline
+
+Use the [unified compiler setup](../kengine-kotlin/README.md). With the default
+local Docker image and SDK volume, the inspection step is read-only.
+
+```sh
+./gradlew -Pkengine.enableNintendo64=true \
+  :games:boxxle-n64:buildN64Z64 :games:mario-n64:buildN64Z64 \
+  :games:n64-demo:buildN64Z64 :games:snake-n64:buildN64Z64
+docker run --rm --pull=never --platform linux/amd64 \
+  -v kengine-n64-toolchain:/sdk:ro \
+  -v "$PWD/kengine-n64/build/n64/games:/games:ro" \
+  --entrypoint sh ghcr.io/dragonminded/libdragon:latest -ec '
+    cat /sdk/mips64-elf/include/libdragon.version
+    for f in /games/*/docker-build/build/*.elf; do
+      /sdk/bin/mips64-elf-size "$f"
+      /sdk/bin/mips64-elf-readelf -l "$f" | grep LOAD
+      /sdk/bin/mips64-elf-nm -S --size-sort "$f" | tail -12
+      wc -c "$(dirname "$f")/../$(basename "$f" .elf).z64"
+    done'
+```
+
+The loop also lists any extra games staged by local experiments.
+Record the image ID and SDK revision each time. The [bootstrap task](../kengine-n64/build.gradle.kts)
+accepts a cached SDK by file checks. Fresh setup uses a moving image tag,
+attempts an `unstable` checkout and ignores some installation exit codes.
+The measured cache reports `preview`. Pin a working revision, verify the final
+headers, tools and libraries, and test from an empty volume before calling the
+toolchain reproducible.
+
+## 2. Two isolated size experiments
+
+| Platformer variant | GNU size total | Reduction from control | ROM bytes |
+|---|---:|---:|---:|
+| Recompiled control | 1,348,440 | — | 720,896 |
+| Unsigned 16-bit render triangle records | 1,284,328 | 64,112 | 704,512 |
+| Literal collision tables | 1,166,924 | 181,516 | 655,360 |
+| Both | 1,102,812 | 245,628 | 655,360 |
+
+The combined static span fell to 1,103,480 bytes. The two last ROMs occupy the
+same number of bytes after compression and padding. Their loaded sizes differ.
+
+**Collision tables.** Three named collision initializer functions alone occupy
+237,164 bytes of linked code. [The generator](../games/mario-n64/build.gradle.kts)
+emits a separate store for every element in four arrays. They hold 1,932 vertex
+values, 8,528 triangle values, 257 cell offsets and 4,172 cell references,
+or 59,556 bytes of 32-bit payload.
+
+For the experiment, preserve the four private functions and replace each
+sequence of chunk calls and assignments with a single `intArrayOf(...)` literal
+in the same order. Check continuity of indices before conversion. The control
+and literal variants used the same `n64_mips32` compiler, math/core/storage
+KLIBs, `gc=noop`, O32 stubs, symbol remapping and Docker link. All 19 existing
+JVM gameplay tests passed on the literal variant. The 177 sampled frames below
+matched byte for byte in the recorded JVM state and commands.
+
+For a production change, edit `appendChunkedIntArrayBuilder`, regenerate, verify
+every element and run JVM, JS, host Native and a target boot test. Check the
+JVM method-size limit on larger inputs and provide a bounded fallback, such as
+room-sized tables. Avoid creating multiple temporary arrays at startup.
+Collision plane offsets reach −4,217,214 and +4,194,304. **Keep collision math
+and offsets 32-bit.**
+
+**Render triangles.** Eight meshes hold 8,011 records of four integers each
+(three indices and a material). All values were between 0 and 1,622. Changing
+just those arrays, the [mesh contract](../kengine-n64/src/main/c/kengine_n64_world_mesh_types.h)
+and both `tris` readers in [main.c](../kengine-n64/src/main/c/main.c) to
+`uint16_t` saves 64,088 payload bytes. The measured net change includes code
+and alignment. GL already submits `GL_UNSIGNED_SHORT`. Leave colors and signed
+position/UV data alone. Make the generator reject out-of-range indices and
+materials before narrowing. Check both GL and fallback builds, sky, masked
+surfaces, decals, every pose and any visual seams on target.
+
+**Decision.** Try the render records first for a small, reviewable change.
+Land the larger table change independently after boot and heap checks. Neither
+experiment proves an FPS improvement. Regenerate the tracked output from the
+source asset and generator.
+
+## 3. What culling actually buys
+
+The [game](../games/mario-n64/src/commonMain/kotlin/mario64/Mario64Game.kt)
+normally submits three commands, a clear, one world and one transformed mesh.
+The hardware path already uses packed fixed-point vertices, indexed batches,
+shared pose textures and cached GL display lists. The material pass scan runs
+when compiling a list or when list creation fails. Changing that loop alone
+has limited value for a warm scene.
+
+The world has 1,100 triangles. A single active pose adds 985–989, about 47% of
+the total. The full world is replayed even when most of it is behind the camera.
+The following numbers are **offline estimates of world triangles submitted**,
+excluding the actor. They measure neither occlusion nor RDP pixel cost.
+
+| Grouping | Orbit mean | Forward run mean | Mean visible material/group pairs, orbit / run |
+|---|---:|---:|---:|
+| Whole world | 1,100 | 1,100 | 18 / 18 |
+| 4×4 XZ grid | 585.4 | 1,099.3 | 53.6 / 102.9 |
+| 8×8 XZ grid | 451.9 | 973.6 | 81.6 / 164.1 |
+| 16×16 XZ grid | 389.9 | 882.0 | 129.6 / 286.6 |
+| Split within each material, ≤32 triangles | 567.8 | 1,045.0 | 25.0 / 45.6 |
+
+**Why the route matters.** An 8×8 grid rejects 59% on an orbit and 11% on
+the run. In the initial view it keeps 1,096 of 1,100 triangles. More groups
+may cause more list calls and material setup. The last column counts distinct
+material/group pairs as a proxy for submission cost. Measure actual list calls
+and texture changes on target.
+A simple 25% reduction of the active actor's triangle count would remove
+about 247 submissions in every frame it is visible. Compare a lower-detail
+actor first. Use explicit room adjacency and doorway visibility in indoor
+spaces. Keep collision geometry independent of render LOD.
+
+### Replay recipe
+
+1. Start a fresh game for each trace. Record spawn before the first update.
+   Orbit for 56 updates holding C-right. In a second trace run forward with
+   D-pad up and B for 119 updates, pressing A only on updates 24 and 74.
+   Begin each draw at 320×240 with capacity 512.
+2. Record body XYZ, vertical velocity, support and wall triangle, plus all
+   eight fields of each render command. Assert three commands and zero drops.
+   Initial world camera is `(-3438, 764, -3438)`, yaw 128, pitch −48,
+   projection 300. The forward run finishes at `(-1215, 387, -1215)`.
+3. Use `w3d_gl_begin_scene` and `w3d_gl_setup_projection` conventions. One turn
+   is 1,024 units. Vertical half-angle tangent is `200 / projectionDistance`,
+   aspect 4/3, near/far in game units 20 and 20,000. Assign each triangle once
+   by centroid over XZ [−4096, 4096], then bound **all** its vertices. Reject a
+   group only if all eight AABB corners lie outside the same frustum plane.
+4. For the material variant, split by material, then bisect at the median on
+   the largest XYZ centroid span until each group fits. Preserve the host's
+   opaque → masked → translucent-decal order. Across the traces no rejected
+   group contained a triangle passing the individual six-plane test. New
+   scenes still need edge and near-plane visual tests.
+
+## 4. Frame time and memory on target
+
+The [historical log](MARIO_N64_PHYSICS.md#performance-baseline-and-overlay)
+recorded about 33 FPS and 30 ms rendering at startup with indexed geometry.
+Use that as history. Retest the current compiler, route and SDK.
+
+1. **Establish a fair baseline.** Record device, region, RAM, build flags, SDK,
+   resolution, buffer count and overlay mode. Measure cold first use separately,
+   warm all poses, then compare the same 1,800 ticks at least three times. At
+   30 FPS the budget is 33.33 ms. Report median, p95, worst frame, missed
+   presentations, input latency, render/audio drops and heap growth. Repeat a
+   doorway or reset for ten minutes. Keep emulator and console runs separate.
+2. **Separate stages.** The current timer starts after `display_get()`. `K`
+   includes Kotlin and command copies. `R` includes the synchronous GL wait.
+   Total omits overlay, presentation and subsequent audio dispatch. Record
+   time waiting for a surface, simulation, submission, completion, HUD and
+   full frame intervals in a fixed-size ring. Sample [RSPQ profiling](https://github.com/DragonMinded/libdragon/blob/69d432683cfed9f572fda927fb93053c0f6d8945/include/rspq_profile.h)
+   separately for overlay slots and RDP busy ticks. Avoid per-frame log strings.
+3. **Test presentation before replacing GL.** Compare the existing CPU overlay,
+   no overlay with the same wait, then no CPU framebuffer writes with
+   [`rdpq_detach_show()`](https://github.com/DragonMinded/libdragon/blob/69d432683cfed9f572fda927fb93053c0f6d8945/include/rdpq_attach.h).
+   Keep the wait for CPU text, sprites or readback. An asynchronous path must
+   own presentation exactly once and skip the later `display_show`. Guard
+   queued data lifetimes and measure the next surface wait too.
+4. **Budget the actor and cache.** Compare fixed camera, world only, actor only,
+   both, then the replay routes. Count first-use list compilation separately.
+   The cache has 16 mesh entries with no release path. World plus seven poses
+   can occupy eight entries. Entry 17 silently fails to draw. A naive cell per
+   mesh would exhaust it. Add an overflow diagnostic, lifetime per room,
+   shared texture ownership and safe retirement after outstanding work.
+   Keep two-sided material exceptions if experimenting with back-face culling.
+5. **Do a competing-backend trial only if needed.** [Tiny3D](https://github.com/HailToDodongo/tiny3d)
+   offers BVH culling, animation streaming and a glTF pipeline. Its current
+   README targets RDK preview. Verify SDK compatibility in isolation. Compare
+   the same original fixture, material passes, audio load, memory and image
+   quality before changing Kengine's host or compiler.
+
+## 5. The 2D and audio path
+
+[Boxxle](../games/boxxle-n64/build.gradle.kts) explicitly adds the main track.
+The portable import automatically includes the finish effect. The current
+pipeline converts both to 22,050 Hz mono, big-endian signed PCM and links them
+as data. I converted the source WAVs with this SDK's `audioconv64` using
+`--wav-mono --wav-resample 22050 --wav-compress 1`, adding `--wav-loop true`
+only for the music.
+
+| Asset | Current resident payload | VADPCM WAV64 file |
+|---|---:|---:|
+| Main loop | 1,049,600 B | 257,347 B |
+| Finish effect | 282,400 B | 70,588 B |
+| Total | 1,332,000 B | 327,935 B |
+
+The converted files are 75.4% smaller than the PCM payload. This is a file
+comparison. Actual ROM size, RAM savings, sound quality and decoding costs
+require integration. Try DragonFS with [WAV64 full streaming](https://github.com/DragonMinded/libdragon/blob/69d432683cfed9f572fda927fb93053c0f6d8945/include/wav64.h)
+for music first. Keep a short effect resident if latency benefits. Verify loop
+seams, three simultaneous effects, underruns and RSP contention during 3D.
+The current PCM loop also performs modulo per sample. If retaining it, compare
+contiguous copies split at the wrap boundary.
+
+For sprites, `draw_sprite` currently scales RGBA8888 on the CPU per pixel and
+drops alpha below 128. Boxxle's sheet occupies 65,536 bytes. An RGBA16 version
+would take 32,768 before metadata. Compare preconverted tiles and [RDPQ
+subtexture uploads](https://github.com/DragonMinded/libdragon/blob/69d432683cfed9f572fda927fb93053c0f6d8945/include/rdpq_tex.h)
+against CPU drawing with the same scaling, clipping, alpha and layer order.
+A 32×32 RGBA16 tile is 2 KiB. A 64×64 one needs 8 KiB and cannot fit in
+4 KiB of texture memory in a single upload. A dimension-only preflight misses
+this. Include format, padding, palettes and tile splitting in the report.
+
+## 6. Reliability before a second game
+
+- **Heap growth.** The [N64 build](../kengine-n64/build.gradle.kts) selects
+  `gc=noop`. Reuse primitive storage. Audit dynamic score and diagnostic
+  strings in Snake and the model demo, save/load arrays, input handlers and
+  room resets. A stable title screen cannot prove a complete play session.
+- **Saving.** [N64PortableStorage](../kengine-n64/src/main/kotlin/KengineN64Storage.kt)
+  allocates a 64 KiB destination even for a missing record. The C host has 16
+  RAM slots of 512 bytes, a 32-byte key buffer including terminator, and clears
+  them on startup. Long names can be truncated on save and fail lookup.
+  Validate the combined namespace and key, use a reusable 512-byte scratch
+  buffer, and report storage capability. For persistent progress choose a
+  supported medium, version records, keep the last valid copy and test a
+  power cycle, corruption and interrupted writes.
+- **Asset ownership.** `:games:n64-demo:preflightN64DemoAssets` already inspects
+  a local Samus OBJ as a benchmark only. It reports 345 source positions,
+  482 triangles, 27 materials and 18 textures, largest 96×68. OBJ positions
+  can split at UV seams. The demo's 96-triangle limit belongs to its software
+  projection path. Profile the GL renderer separately. Keep game-specific
+  content outside engine templates and use redistributable test fixtures.
+- **Reusable systems.** Start with a small room manifest, spawn/exit triggers,
+  conservative bounds, deterministic input traces and save IDs. Keep the
+  game-specific controller separate from the query layer. The historical
+  `KinematicGroundBody3D` construction and wide-arithmetic issues need isolated
+  MIPS smoke tests before promoting that wrapper. Kotlin 2.5's printf bridge
+  fixed a different failure. Preserve the O32/O64 boundary and rerun
+  `sh kengine-n64/test-runtime-stubs.sh` when touching it.

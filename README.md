@@ -2,7 +2,12 @@
 
 Kotlin Native Game Engine (`KNGN`?)
 
-Kengine is a lightweight, game framework built in Kotlin Native + SDL3, designed for easy/simple game development.
+Kengine is a Kotlin game framework with SDL3 desktop rendering, portable game logic and experimental Nintendo Switch and Nintendo 64 backends.
+
+On Apple Silicon, run `./gradlew :kengine-setup:run` to open [Kengine Setup](kengine-setup/README.md).
+It creates a standalone game with a Mac launcher, a JVM test and an optional Nintendo 64 build.
+
+Explore the [playable template](docs/examples/first-frame/README.md), [architecture](docs/ARCHITECTURE.md), [framework review](docs/FRAMEWORK_REVIEW.md) and [N64 performance study](docs/N64_PERFORMANCE.md).
 
 The project is still in early dev mode, contributors welcome. 
 
@@ -848,7 +853,7 @@ logger.info { "New Position: $newPosition" }
 
 Kengine has an experimental native 3D layer in `kengine-3d`, built on SDL3's `SDL_GPU` API. SDL3 still handles windowing, input, audio, timing, and platform concerns; Kengine adds the game-facing 3D pieces on top.
 
-The broader Nintendo 64 roadmap is tracked in [`docs/NINTENDO_64.md`](docs/NINTENDO_64.md). It covers both the N64-inspired 3D platformer work and the longer-range Kotlin/Native target work that may branch from the current Switch compiler target effort.
+The [Nintendo 64 guide](docs/NINTENDO_64.md) covers the separate libdragon renderer and ROM build. Switch and N64 share the [Kotlin/Native compiler fork](kengine-kotlin/README.md).
 
 Current 3D support includes:
 
@@ -917,7 +922,10 @@ Controls:
 
 ```shell
 kengine/
-├── kengine/                       // core engine (graphics, input, entity, UI, maps, particles)
+├── kengine/                       // desktop SDL engine and portable game adapter
+├── kengine-core/                  // portable game, input, render, audio and storage contracts
+├── kengine-n64/                   // libdragon host and ROM tooling
+├── kengine-nintendo-switch/       // libnx host and NRO tooling
 ├── kengine-math/                  // shared math primitives and grid containers
 ├── kengine-reactive/              // hooks system (useState, useEffect, useContext, useMemo, useReducer)
 ├── kengine-test/                  // fluent assertion testing framework
@@ -1080,6 +1088,8 @@ Native SDL integration tests named `*IT.kt` are excluded from the default `build
 Replace `MacosArm64` / `macosArm64` with your host target, for example `LinuxX64` / `linuxX64` or `MingwX64` / `mingwX64`.
 
 ## Using GitHub Packages
+
+For a game using the current source tree, see the [local composite example](docs/examples/first-frame/README.md). The [release audit](docs/FRAMEWORK_REVIEW.md#confirmed-release-blockers) describes missing publication dependencies at the reviewed revision.
 
 Released Kengine modules are published to GitHub Packages under:
 
