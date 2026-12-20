@@ -22,6 +22,15 @@
 
 #ifndef KENGINE_N64_C_ONLY
 #include "kengine_n64_kotlin_api.h"
+
+/* The O32 side has already packed each promoted argument into an O64 slot.
+ * Keep this entry point non-variadic so it cannot overwrite the O32 caller's
+ * smaller register save area. Libdragon's own printf calls stay unchanged.
+ */
+int kengine_n64_vsnprintf_o64(char* destination, size_t capacity,
+                             const char* format, const void* arguments) {
+    return vsnprintf(destination, capacity, format, (va_list)arguments);
+}
 #endif
 #ifdef KENGINE_N64_SPRITE_ASSETS
 #include "kengine_n64_sprite_assets.h"

@@ -1,5 +1,19 @@
 typedef unsigned int size_t;
 
+// Kotlin 2.5 derives its C++ exception wrapper from std::exception. Keep the
+// destructor, vtable and RTTI in O32 instead of pulling in libdragon's O64 C++
+// runtime. Throwing still aborts through the no-exceptions handlers below.
+namespace std {
+class exception {
+public:
+    virtual ~exception() noexcept;
+    virtual const char* what() const noexcept;
+};
+
+exception::~exception() noexcept = default;
+const char* exception::what() const noexcept { return "std::exception"; }
+}
+
 extern "C" {
 void* malloc(size_t size);
 void free(void* ptr);
