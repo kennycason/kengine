@@ -92,6 +92,19 @@ void _ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE7reserveEj(
     self->_M_allocated_capacity = new_cap;
 }
 
+void _ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE6resizeEjc(
+    __cxx11_string* self, unsigned int length, char fill) {
+    unsigned int old_length = self->_M_length;
+    if (length > old_length) {
+        _ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE9_M_mutateEjjPKcj(
+            self, old_length, 0, 0, length - old_length);
+        memset(self->_M_p + old_length, (unsigned char)fill, length - old_length);
+    } else {
+        self->_M_length = length;
+        self->_M_p[length] = '\0';
+    }
+}
+
 /* std::__detail::_List_node_base */
 
 struct _List_node_base {

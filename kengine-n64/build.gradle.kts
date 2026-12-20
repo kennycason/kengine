@@ -5,6 +5,7 @@ import org.gradle.api.file.RegularFile
 import org.gradle.api.provider.Provider
 import org.gradle.api.tasks.Exec
 import org.gradle.api.tasks.PathSensitivity
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.Properties
 import javax.imageio.ImageIO
@@ -644,18 +645,38 @@ fun registerDockerToolchainTask() {
         group = "n64"
         description = "Ensures the libdragon Docker toolchain volume is populated."
 
-        outputs.upToDateWhen {
-            val result = try {
-                val process = ProcessBuilder(
-                    "docker", "volume", "inspect", n64DockerVolume
-                ).redirectErrorStream(true).start()
-                process.inputStream.bufferedReader().readText()
-                process.waitFor() == 0
-            } catch (_: Exception) { false }
-            result
-        }
-
         doLast {
+            // A ready local SDK can be used offline; only pull the image when
+            // initialization is actually needed (including the first Gradle run).
+            val volumeExists = exec {
+                commandLine("docker", "volume", "inspect", n64DockerVolume)
+                standardOutput = ByteArrayOutputStream()
+                errorOutput = ByteArrayOutputStream()
+                isIgnoreExitValue = true
+            }.exitValue == 0
+            if (volumeExists) {
+                val sdkReady = exec {
+                    commandLine(
+                        "docker", "run", "--rm", "--pull=never", "--platform", "linux/amd64",
+                        "-v", "$n64DockerVolume:/n64_toolchain:ro",
+                        n64DockerImage,
+                        "bash", "-c",
+                        "test -x /n64_toolchain/bin/mips64-elf-gcc && " +
+                            "test -x /n64_toolchain/bin/mips64-elf-g++ && " +
+                            "test -x /n64_toolchain/bin/n64tool && " +
+                            "test -f /n64_toolchain/mips64-elf/lib/libdragon.a && " +
+                            "test -f /n64_toolchain/mips64-elf/lib/libdragonsys.a && " +
+                            "test -f /n64_toolchain/include/n64.mk"
+                    )
+                    standardOutput = ByteArrayOutputStream()
+                    errorOutput = ByteArrayOutputStream()
+                    isIgnoreExitValue = true
+                }.exitValue == 0
+                if (sdkReady) {
+                    logger.lifecycle("Using cached N64 Docker toolchain: $n64DockerVolume")
+                    return@doLast
+                }
+            }
             exec {
                 commandLine("docker", "pull", "--platform", "linux/amd64", n64DockerImage)
             }
@@ -1160,13 +1181,15 @@ fun registerGameBuildTasks(
     val o32StubSources = listOf(
         file("src/main/c/stubs/kotlin_stubs_o32.c"),
         file("src/main/c/stubs/kotlin_cxx_stubs_o32.cpp"),
-        file("src/main/c/stubs/kotlin_stdlib_o32.cpp")
+        file("src/main/c/stubs/kotlin_stdlib_o32.cpp"),
+        file("src/main/c/stubs/kotlin_printf_o32.c")
     )
     val o32StubObjects = gameOutputDir.map { dir ->
         listOf(
             dir.file("obj/kotlin_stubs_o32.o"),
             dir.file("obj/kotlin_cxx_stubs_o32.o"),
-            dir.file("obj/kotlin_stdlib_o32.o")
+            dir.file("obj/kotlin_stdlib_o32.o"),
+            dir.file("obj/kotlin_printf_o32.o")
         )
     }
     val rebuiltKotlinArchive = gameOutputDir.map { it.file("lib/libkengine_n64_kotlin_full.a") }
@@ -1188,9 +1211,10 @@ fun registerGameBuildTasks(
                 "-march=mips2", "-mabi=o32",
                 "-c", "-O2",
                 "-ffunction-sections", "-fdata-sections",
-                "-fno-pic", "-ffreestanding"
+                // Match the Kotlin target and preserve libdragon's global pointer.
+                "-mno-abicalls", "-fno-pic", "-ffreestanding"
             )
-            val cxxFlags = baseFlags + listOf("-fno-exceptions", "-fno-rtti")
+            val cxxFlags = baseFlags + listOf("-fno-exceptions")
 
             o32StubSources.zip(o32StubObjects.get()) { src, obj ->
                 val flags = if (src.extension == "c") baseFlags else {
@@ -1222,6 +1246,7 @@ fun registerGameBuildTasks(
             rebuiltKotlinArchive.get().asFile.parentFile.mkdirs()
             val ar = llvmAr()
             val extractDir = temporaryDir.resolve("extract")
+            extractDir.deleteRecursively()
             extractDir.mkdirs()
 
             exec {
@@ -1231,6 +1256,19 @@ fun registerGameBuildTasks(
 
             val extractedObjects = extractDir.listFiles()?.filter { it.extension == "o" } ?: emptyList()
 
+            // Only Kotlin's O32 references use the variadic adapter. A global
+            // override would break libdragon's O64 callers in the other direction.
+            extractedObjects.forEach { objectFile ->
+                exec {
+                    commandLine(
+                        konanLlvmDevDir().resolve("bin/llvm-objcopy").absolutePath,
+                        "--redefine-sym=snprintf=kengine_n64_snprintf_o32",
+                        "--redefine-sym=vsnprintf=kengine_n64_vsnprintf_o32",
+                        objectFile.absolutePath
+                    )
+                }
+            }
+            rebuiltKotlinArchive.get().asFile.delete()
             exec {
                 commandLine(buildList {
                     add(ar.absolutePath)
