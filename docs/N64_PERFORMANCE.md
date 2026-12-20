@@ -190,12 +190,13 @@ room the heap was 2,896 KiB at frame 11,235 with zero bytes of growth between
 the first and 28th lap checkpoints. This covers the tested scene and input
 route. Games that construct strings or objects each frame can still grow.
 
-To repeat the route, run `./kengine-setup/verify.sh --replay` on Apple
+To test the current route, run `./kengine-setup/verify.sh --replay` on Apple
 Silicon. Open `kengine-setup/build/replay/sun-court.z64` in ares. This
-[fixture](../kengine-setup/verify/RoomReplay.kt) injects input inside Kotlin
-and adds a status label. The original measurement injected input at the
-joypad decoder in an isolated host copy. Compare the heap across laps
-within a build because the test harness affects the baseline.
+[fixture](../kengine-setup/verify/RoomReplay.kt) injects input inside Kotlin,
+adds a status label and follows the original route with a lift ride. The
+original measurement injected input at the joypad decoder in an isolated
+host copy. Compare the heap across laps within a build because the test
+harness affects the baseline.
 
 The timing overlay now measures short intervals with libdragon's
 `TICKS_READ` and `TICKS_DISTANCE`. Keeping a 64-bit start time live across
@@ -204,9 +205,9 @@ the O32 Kotlin call could add a counter period (about 91,626 ms) to `K`.
 ### Streamed room test
 
 The [room starter](../kengine-setup/templates/room/BakeRoom.kt) stores Tide
-and Ember as 3,056 and 2,656 bytes in DragonFS. The scene uses five resident
-mesh IDs for the character, crystal and obstacles. The geometry buffer is
-3,056 bytes for both the playable game and the 20-ID stress replay. Each
+and Ember as 3,056 and 2,656 bytes in DragonFS. The scene uses seven resident
+mesh IDs for the character, crystal, obstacles, lift and rim. The geometry
+buffer is 3,056 bytes for both the playable game and the 20-ID replay. Each
 additional room needs a 12-byte directory entry in the executable. The
 pack is uncompressed and uses 16-byte alignment.
 
@@ -233,6 +234,28 @@ and zero drops. The load counts were 2, 21, 36 and 39. The final checkpoint
 showed **Home with crystal** on the D-pad route. These are snapshots with
 KiB resolution. The run does not establish hardware frame rate or exclude
 growth below the counter's resolution.
+
+### Moving platform and camera
+
+The extended replay takes 607 ticks per lap. It checks the jump through
+the deck, both reversals, camera limits, a second jump and the walk off
+the edge. The two new meshes stay resident. The 5,712-byte room pack and
+3,056-byte streaming buffer are unchanged.
+
+The first motor build had an `AllocInstance` call for `kotlin.ArrayIterator`
+in `CharacterMotor3D.step`. Indexed platform checks removed that call. In
+the rebuilt replay, MIPS disassembly showed no direct `AllocInstance` or
+`AllocArrayInstance` calls in the motor step, camera updates or the
+generated game's update and draw functions. Check the linked ELF when
+changing loops. The heap overlay can stay flat while an allocator consumes
+space inside an existing page.
+
+In ares v148 the extended replay completed ten laps across all 20 IDs.
+At frames 129, 1,666, 2,820, 3,940 and 6,577 the overlay showed 2,640 KiB
+used out of 7,293 KiB and zero drops. The respective load counts were 2, 9,
+15, 21 and 33. The last sample showed the rider turning on the lift in lap
+11 with no failed checkpoint. These readings cover the scripted emulator
+route at KiB resolution. Physical hardware remains untested.
 
 ### Profiling the platformer
 

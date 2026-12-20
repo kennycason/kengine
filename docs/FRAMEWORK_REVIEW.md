@@ -27,8 +27,10 @@ The [room test](../kengine-setup/templates/room/FirstFrameTest.kt) replays a
 jump, slope, doorway, pickup and return trip on the overhead and 3D paths.
 The [asset builder](../kengine-core/src/jvmMain/kotlin/com/kengine/n64/N64World.kt)
 streams opaque rooms from DragonFS and keeps shared meshes resident. The
-looping test cycles through 20 room IDs using two layouts. Next measure
-transition time with larger rooms and test a moving support. See the [3D boundary](ARCHITECTURE.md#sharing-3d-gameplay).
+looping test cycles through 20 room IDs using two layouts. It also covers
+jumping onto a moving platform, turning the camera through both limits,
+riding through reversals and stepping off. Next measure transition time
+with larger rooms. See the [3D boundary](ARCHITECTURE.md#sharing-3d-gameplay).
 
 ## 1. Make installation reliable
 

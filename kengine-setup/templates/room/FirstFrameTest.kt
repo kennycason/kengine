@@ -80,7 +80,7 @@ class FirstFrameTest {
             move(side, 0, 14)
             assertEquals(listOf(-170 * side), columns())
             move(0, 1, 30)
-            assertEquals(-219, game.z)
+            assertEquals(-216, game.z)
             assertEquals(Room.floor(game.z), game.y)
             assertEquals(listOf(-170 * side), columns())
             move(-side, 0, 20)
@@ -108,6 +108,100 @@ class FirstFrameTest {
         assertEquals(2, posts())
     }
 
+    @Test fun rideReverseJumpAndWalkOffOnBothViews() {
+        val map = FirstFrame()
+        val game = FirstFrame()
+        val mac = PortableFrameDriver(map)
+        val world = PortableFrameDriver(game, supportsWorld3D = true)
+        val pad = InputState()
+        val stick = InputState()
+        for (tick in 1..205) {
+            pad.reset()
+            stick.reset()
+            pad.set(InputButton.RIGHT, tick <= 20)
+            pad.set(InputButton.UP, tick >= 187)
+            stick.setLeftStick(if (tick <= 20) 1000 else 0, if (tick >= 187) 1000 else 0)
+            for (input in listOf(pad, stick)) {
+                input.set(InputButton.A, tick <= 25 || tick == 160)
+                input.set(InputButton.B, tick == 90 || tick == 155)
+            }
+            pad.set(InputButton.R, tick in 30..80)
+            stick.set(InputButton.C_RIGHT, tick in 30..80)
+            pad.set(InputButton.L, tick in 100..145)
+            stick.set(InputButton.C_LEFT, tick in 100..145)
+            mac.step(pad)
+            world.step(stick)
+            assertEquals(map.x, game.x)
+            assertEquals(map.y, game.y)
+            assertEquals(map.z, game.z)
+            assertEquals(map.riding, game.riding)
+            assertEquals(map.yaw, game.yaw)
+            assertEquals(game.yaw, world.render.commandField(1, RenderCommandBuffer.FIELD_HEIGHT))
+            assertEquals(0, mac.render.droppedCommandCount)
+            assertEquals(0, world.render.droppedCommandCount)
+            if (tick in 20..159) {
+                assertTrue(game.riding)
+                assertEquals(Room.LIFT, world.render.commandField(3, RenderCommandBuffer.FIELD_COLOR))
+                assertEquals(game.x + 30, world.render.commandField(3, RenderCommandBuffer.FIELD_X))
+                assertEquals(game.y, world.render.commandField(3, RenderCommandBuffer.FIELD_Y))
+            }
+            when (tick) {
+                50 -> assertEquals(70, game.x)
+                80 -> assertEquals(384, game.yaw)
+                90, 155 -> assertEquals(512, game.yaw)
+                145 -> assertEquals(640, game.yaw)
+                150 -> assertEquals(170, game.x)
+                160 -> {
+                    assertFalse(game.riding)
+                    assertEquals(161, game.x)
+                    assertEquals(75, game.y)
+                }
+                186 -> assertTrue(game.riding)
+                195 -> assertFalse(game.riding)
+                205 -> assertEquals(Room.floor(game.z), game.y)
+            }
+        }
+    }
+
+    @Test fun theDeckOpensForTheCameraWithoutChangingItsCollision() {
+        val game = FirstFrame()
+        val driver = PortableFrameDriver(game, supportsWorld3D = true)
+        val east = InputState().apply { set(InputButton.RIGHT) }
+        repeat(30) { driver.step(east) }
+        assertEquals(0, game.y)
+        assertFalse(game.riding)
+        assertEquals(Room.LIFT_RIM, driver.render.commandField(3, RenderCommandBuffer.FIELD_COLOR))
+        val jump = InputState().apply { set(InputButton.A) }
+        repeat(22) { driver.step(jump) }
+        assertTrue(game.riding)
+        assertEquals(Room.LIFT, driver.render.commandField(3, RenderCommandBuffer.FIELD_COLOR))
+    }
+
+    @Test fun orbitChangesForwardAndResetClearsTheRideAndView() {
+        val game = FirstFrame()
+        val driver = PortableFrameDriver(game, supportsWorld3D = true)
+        val turn = InputState().apply { set(InputButton.R) }
+        repeat(32) { driver.step(turn) }
+        driver.step(InputState().apply { set(InputButton.UP) })
+        assertEquals(3, game.x)
+        assertEquals(Room.SPAWN_Z - 3, game.z)
+        val start = InputState().apply { set(InputButton.START) }
+        driver.step(start)
+        val jump = InputState().apply {
+            set(InputButton.RIGHT)
+            set(InputButton.A)
+        }
+        repeat(20) { driver.step(jump) }
+        driver.step(turn)
+        assertTrue(game.riding)
+        driver.step(start)
+        assertFalse(game.riding)
+        assertEquals(512, game.yaw)
+        assertEquals(0, game.y)
+        assertEquals(0, driver.render.commandField(1, RenderCommandBuffer.FIELD_X))
+        assertEquals(Room.LIFT_X, driver.render.commandField(3, RenderCommandBuffer.FIELD_X))
+    }
+
     @Test fun diagonalSpeedIsBounded() {
         val game = FirstFrame()
         game.update(InputState().apply {
@@ -128,7 +222,7 @@ class FirstFrameTest {
         stick.setLeftStick(0, 1000)
         repeat(90) { game.update(stick) }
         assertEquals(170, game.x)
-        assertEquals(-120, game.z)
+        assertEquals(-124, game.z)
         stick.setLeftStick(1000, 0)
         repeat(15) { game.update(stick) }
         stick.setLeftStick(0, 1000)

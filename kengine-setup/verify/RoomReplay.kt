@@ -19,12 +19,30 @@ class RoomReplay : PortableGame {
     private var failed = false
 
     private fun route(analog: Boolean): InputTrace {
-        val trace = InputTrace(401)
+        val trace = InputTrace(607)
         for (i in 0 until 400) {
             sample.reset()
             if (analog) sample.setLeftStick(0, if (i < 185) 1000 else -1000)
             else sample.set(if (i < 185) InputButton.UP else InputButton.DOWN)
             sample.set(InputButton.A, i in 12..54)
+            trace.record(sample)
+        }
+        sample.reset()
+        sample.set(InputButton.START)
+        trace.record(sample)
+        // From spawn, jump east. Ride both reversals, orbit with each
+        // button pair, jump in place and walk north off the deck.
+        for (i in 1..205) {
+            sample.reset()
+            if (analog) sample.setLeftStick(if (i <= 20) 1000 else 0, if (i >= 187) 1000 else 0)
+            else {
+                sample.set(InputButton.RIGHT, i <= 20)
+                sample.set(InputButton.UP, i >= 187)
+            }
+            sample.set(InputButton.A, i <= 25 || i == 160)
+            sample.set(if (analog) InputButton.C_RIGHT else InputButton.R, i in 30..80)
+            sample.set(if (analog) InputButton.C_LEFT else InputButton.L, i in 100..145)
+            sample.set(InputButton.B, i == 90 || i == 155)
             trace.record(sample)
         }
         sample.reset()
@@ -47,7 +65,17 @@ class RoomReplay : PortableGame {
         if (tick == 14 && game.y != 33) failed = true
         if (tick == 45 && game.y != Room.floor(game.z)) failed = true
         if (tick == 399 && game.z != Room.HALF - Room.RADIUS) failed = true
-        if (tick == 400 && game.z != Room.SPAWN_Z) failed = true
+        when (tick) {
+            400, 606 -> if (game.z != Room.SPAWN_Z || game.riding || game.yaw != 512) failed = true
+            450 -> if (!game.riding || game.x != 70 || game.y != 52) failed = true
+            480 -> if (game.yaw != 384) failed = true
+            490, 555 -> if (game.yaw != 512) failed = true
+            545 -> if (game.yaw != 640) failed = true
+            550 -> if (!game.riding || game.x != 170 || game.y != 64) failed = true
+            560 -> if (game.riding || game.x != 161 || game.y != 75) failed = true
+            586 -> if (!game.riding) failed = true
+            605 -> if (game.riding || game.y != Room.floor(game.z)) failed = true
+        }
         tick++
     }
 

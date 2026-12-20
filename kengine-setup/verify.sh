@@ -98,12 +98,14 @@ if [ "$replay" = true ]; then
     # Only change the temporary game. Keep the normal ROM check above intact.
     cd "$work/sun-court"
     cp "$root/kengine-setup/verify/RoomReplay.kt" src/commonMain/kotlin/
+    cp "$root/kengine-setup/verify/RoomReplayTest.kt" src/commonTest/kotlin/
     # Exercise 20 distinct world IDs over ten laps without changing the playable game.
     sed -i.bak 's/drawWorld3D(room,/drawWorld3D(room + replayOffset,/' src/commonMain/kotlin/MainGame.kt
     sed -i.bak 's/world.room(Room.TIDE)/for (offset in 0..180 step 20) world.room(Room.TIDE + offset)/;
         s/world.room(Room.EMBER)/for (offset in 0..180 step 20) world.room(Room.EMBER + offset)/' src/jvmMain/kotlin/BakeRoom.kt
     grep -q 'room + replayOffset' src/commonMain/kotlin/MainGame.kt
     printf '\n%s\n' 'kengineN64.mainClass.set("dev.example.court.RoomReplay")' >> n64.gradle.kts
+    ./gradlew jvmTest macosArm64Test "$@"
     ./build-n64.sh "$@"
     grep -q '{ 182, ' build/generated/n64/kengine_n64_world_mesh.h
     output="$root/kengine-setup/build/replay"

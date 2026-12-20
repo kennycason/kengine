@@ -93,6 +93,29 @@ The host uses the first valid world and draws the later instances with that
 camera and depth buffer. Earlier 2D commands other than the clear are skipped.
 The software world fallback cannot draw transformed mesh instances.
 
+### Character movement and camera
+
+The [room starter](../kengine-setup/templates/room/FirstFrame.kt) uses
+integer coordinates with +Y up and +Z south. All gameplay runs in common
+Kotlin. See [controls and replay](../kengine-setup/README.md#play-the-3d-room).
+
+- Build a [CharacterMotor3D](../kengine-core/src/commonMain/kotlin/com/kengine/three/CharacterMotor3D.kt)
+  once. Supply X/Z bounds, solid wall rectangles and a continuous terrain
+  height query. Call `reset(x, z)` at spawn and on room changes. The two
+  rectangle axes are X and Z. The walls extend through the full height.
+- Call `MovingPlatform3D.moveTo` once per tick before stepping any riders,
+  including ticks when the platform stands still. Pass the same active
+  platform array to each motor. A jump edge detaches the rider immediately.
+  Landing uses the foot center and a downward crossing of the moving top.
+  Keep the mesh origin at deck height. The lift and rim use resident mesh
+  IDs, so their motion never triggers a room read.
+- Set [PortableThirdPersonCamera](../kengine-core/src/commonMain/kotlin/com/kengine/three/PortableThirdPersonCamera.kt)
+  yaw before converting right and forward input with `worldX` and `worldZ`.
+  One turn is 1024 units. North is 512. Follow the terrain under the player
+  after movement to keep jumps out of the camera motion. Call `snap` when
+  the player teleports. The room limits yaw to 384–640 and uses the
+  eye-to-player segment to hide props.
+
 ## Working Principles
 
 - Desktop runtime models use GLB, GLTF or OBJ. Bake N64 geometry offline. Source formats such as FBX, USD, and USDZ should be exported outside the runtime before Kengine loads them.

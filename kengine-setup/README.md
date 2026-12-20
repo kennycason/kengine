@@ -22,7 +22,7 @@ and open `Kengine-setup.app`. Keep the app in
 | Starter | Mac launcher | Console build |
 |---|---|---|
 | **Portable 2D** (default) | Move a square left and right using portable draw commands | Optional N64 ROM |
-| **N64 3D** | Overhead collision map | N64 ROM with two streamed courtyards, a ramp, gates and a crystal |
+| **N64 3D** | Overhead collision map | N64 ROM with two streamed courtyards, a moving lift, a ramp and a crystal |
 | **Switch** | 960 × 540 preview of the star game | 1280 × 720 homebrew NRO |
 | **Desktop 2D** | Animated stars, a robot and a text HUD using SDL geometry and fonts | — |
 | **Desktop 3D** | A tiled 3D board, rotating collectibles and a robot using SDL GPU and Metal | — |
@@ -83,19 +83,29 @@ stick and reset with A. Both launchers use `src/commonMain/kotlin/SwitchGame.kt`
 Walk north through the gate into Ember. Pick up the crystal, then head south
 through the gate to bring it back to Tide. Your progress lasts until reset.
 
+For a shorter test, walk right from spawn until you are underneath the
+gold-edged lift. Jump through the deck and release the controls. The robot
+will ride it in both directions. Jump again or walk off the edge.
+
 | Action | Mac | N64 |
 |---|---|---|
-| Move | Arrow keys or WASD | Stick or D-pad |
+| Move relative to the camera | Arrow keys or WASD | Stick or D-pad |
 | Jump | Space | A |
+| Turn up to 45° either way | Q / E | L / R or C-Left / C-Right |
+| Face north | B | B |
 | Reset | Return | Start |
 
-The map and 3D view share the same movement and collision code. The generated
-`MainGameTest.kt` replays 400 ticks on both paths and checks the return trip.
+The Mac map stays north-up. The white line shows the direction of forward
+movement. The N64 compass points north as the camera turns. Both views
+use the same simulation. The generated `MainGameTest.kt` checks the 400-tick
+round trip and a 205-tick lift ride with camera turns, a jump and a landing.
+
 Edit `src/jvmMain/kotlin/BakeRoom.kt` to change the meshes. Run `./gradlew bakeRoom`
 to inspect the header and `rooms.bin` under `build/generated/n64/` without
 Docker. The ROM script runs this task automatically. Room geometry loads
 on entry. Shared props stay resident. The camera hides a blocking column
-or south post until the player moves clear. The base remains visible. See [how the N64 host loads meshes](../docs/NINTENDO_64.md#game-and-renderer-paths).
+or south post until the player moves clear. Its base stays visible. The
+lift keeps its rim when the deck obscures the robot. See [how the N64 host loads meshes](../docs/NINTENDO_64.md#game-and-renderer-paths).
 
 ## Command line
 
@@ -150,10 +160,12 @@ and put Gradle flags such as `--offline` last.
   pack and header with the baker output.
 
 `--replay` includes the N64 checks and builds a [looping test](verify/RoomReplay.kt)
-in a temporary project. Open `kengine-setup/build/replay/sun-court.z64` in
-ares. The lower right should alternate between **D-PAD** and **STICK** every
-401 frames. **FAILED** stays visible if a checkpoint fails. This version
-cycles through 20 distinct room IDs over ten laps. Watch `L` increase at
+in a temporary project. It first runs [ten laps](verify/RoomReplayTest.kt)
+on the JVM and macOS, checking 20 streamed room IDs. Open
+`kengine-setup/build/replay/sun-court.z64` in ares. Each 607-tick lap
+covers the crystal route, a reset, the lift ride and another reset. The
+lower right should alternate between **D-PAD** and **STICK** each lap.
+**FAILED** stays visible if a checkpoint fails. Watch `L` increase at
 each room change and compare `H` at the same points on successive laps.
 The drop count after `+` should stay zero. This test injects portable input and works
 without a controller. Generated games retain their normal controls.

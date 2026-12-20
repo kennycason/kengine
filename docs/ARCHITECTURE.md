@@ -104,8 +104,15 @@ The N64 GL host gets a clear, one world with a camera, mesh instances and a 2D
 HUD. The room uses +Y for height, +Z for south, 1024 angle units per turn and
 1000 for unit scale. See the [baker](../kengine-setup/templates/room/BakeRoom.kt)
 and [round-trip test](../kengine-setup/templates/room/FirstFrameTest.kt).
-The camera checks sight lines to the player and omits obstructing instances.
-Their bases stay in the room mesh and collision stays in the simulation.
+
+[CharacterMotor3D](../kengine-core/src/commonMain/kotlin/com/kengine/three/CharacterMotor3D.kt)
+sweeps a square footprint against vertical walls and follows a height field.
+A moving platform supplies its displacement to all riders on the same tick.
+[PortableThirdPersonCamera](../kengine-core/src/commonMain/kotlin/com/kengine/three/PortableThirdPersonCamera.kt)
+rotates movement into world space, follows a target and checks sight lines
+with integer math. The game chooses turn limits, ground tracking and which
+meshes to hide. Columns keep their bases and the lift keeps its rim.
+Visibility never changes collision.
 
 Use `N64World.room` for streamed opaque scenery and `N64World.mesh` for
 resident props. The [host](../kengine-n64/src/main/c/kengine_n64_rooms.h)

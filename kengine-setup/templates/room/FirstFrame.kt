@@ -3,11 +3,16 @@ package firstframe
 import com.kengine.PortableGame
 import com.kengine.input.InputButton
 import com.kengine.input.InputState
+import com.kengine.math.IntRect
 import com.kengine.render.RenderContext
+import com.kengine.three.CharacterMotor3D
+import com.kengine.three.HeightField3D
+import com.kengine.three.MovingPlatform3D
+import com.kengine.three.PortableThirdPersonCamera
 import kotlin.math.abs
 
 // Shared by the JVM mesh baker, Mac map and N64 simulation. Positive Z is south.
-object Room {
+object Room : HeightField3D {
     const val TIDE = 1
     const val EMBER = 2
     const val PLAYER = 3
@@ -15,6 +20,12 @@ object Room {
     const val TIDE_COLUMN = 5
     const val EMBER_COLUMN = 6
     const val SOUTH_POST = 7
+    const val LIFT = 8
+    const val LIFT_RIM = 9
+    const val LIFT_HALF_WIDTH = 52
+    const val LIFT_HALF_DEPTH = 42
+    const val LIFT_X = 150
+    const val TRAVEL = 50
     const val COLUMN_HEIGHT = 124
     const val POST_HEIGHT = 110
     const val HALF = 300
@@ -29,26 +40,39 @@ object Room {
 
     fun floor(z: Int): Int = (RAMP - z).coerceIn(0, RAMP * 2) / 4
 
-    fun blocked(x: Int, z: Int): Boolean {
-        val reach = COLUMN_RADIUS + RADIUS
-        return abs(abs(x) - COLUMN_X) < reach && abs(z - COLUMN_Z) < reach
-    }
+    override fun heightAt(x: Int, z: Int) = floor(z)
+
+    fun column(side: Int) = IntRect(
+        side * COLUMN_X - COLUMN_RADIUS, COLUMN_Z - COLUMN_RADIUS,
+        COLUMN_RADIUS * 2, COLUMN_RADIUS * 2
+    )
 }
 
 class FirstFrame : PortableGame {
+    private val body = CharacterMotor3D(
+        radius = Room.RADIUS, jumpSpeed = 12,
+        bounds = IntRect(-Room.HALF, -Room.HALF, Room.HALF * 2, Room.HALF * 2),
+        walls = arrayOf(Room.column(-1), Room.column(1)), ground = Room
+    )
+    private val camera = PortableThirdPersonCamera(distance = 335, height = 260, pitch = -78)
+    private val lift = MovingPlatform3D(Room.LIFT_HALF_WIDTH, Room.LIFT_HALF_DEPTH)
+    private val platforms = arrayOf(lift)
+    private var phase = 0
+    val x get() = body.x
+    val y get() = body.y
+    val z get() = body.z
+    val riding get() = body.support === lift
+    val yaw get() = camera.yaw
     var room = Room.TIDE
-        private set
-    var x = 0
-        private set
-    var z = Room.SPAWN_Z
-        private set
-    var y = 0
         private set
     var collected = false
         private set
-    private var verticalSpeed = 0
     private var previous = 0
     private var spin = 0
+
+    init {
+        enter(Room.TIDE, Room.SPAWN_Z)
+    }
 
     override fun update(input: InputState) {
         val pressed = input.mask and previous.inv()
@@ -60,38 +84,30 @@ class FirstFrame : PortableGame {
             return
         }
         spin = (spin + 5) and 1023
-        val floor = Room.floor(z)
-        var grounded = y == floor && verticalSpeed == 0
-        if (grounded && pressed and InputState.bitFor(InputButton.A) != 0) {
-            verticalSpeed = 12
-            grounded = false
+        if (room == Room.TIDE) {
+            phase = (phase + 1) % (Room.TRAVEL * 4)
+            positionLift()
         }
+        val turn = input.axis(InputButton.L, InputButton.R) + input.axis(InputButton.C_LEFT, InputButton.C_RIGHT)
+        camera.yaw = if (input.isPressed(InputButton.B)) 512
+            else (yaw - turn.coerceIn(-1, 1) * 4).coerceIn(384, 640)
 
-        // Resolve each axis separately so walking diagonally slides along a column.
-        var dx = motion(input.leftStickX, input.axis(InputButton.LEFT, InputButton.RIGHT))
-        var dz = -motion(input.leftStickY, input.axis(InputButton.DOWN, InputButton.UP))
-        // Keep diagonal speed within five units per tick, including D-pad input.
+        val right = motion(input.leftStickX, input.axis(InputButton.LEFT, InputButton.RIGHT))
+        val forward = motion(input.leftStickY, input.axis(InputButton.DOWN, InputButton.UP))
+        var dx = camera.worldX(right, forward)
+        var dz = camera.worldZ(right, forward)
+        // Keep diagonal speed within five units per tick after rotation.
         if (dx * dx + dz * dz > 25) {
-            val maxX = if (abs(dx) > abs(dz)) 4 else 3
-            val maxZ = if (abs(dz) > abs(dx)) 4 else 3
+            val maxX = if (dz == 0) 5 else if (abs(dx) > abs(dz)) 4 else 3
+            val maxZ = if (dx == 0) 5 else if (abs(dz) > abs(dx)) 4 else 3
             dx = dx.coerceIn(-maxX, maxX)
             dz = dz.coerceIn(-maxZ, maxZ)
         }
-        val limit = Room.HALF - Room.RADIUS
-        val nextX = (x + dx).coerceIn(-limit, limit)
-        if (!Room.blocked(nextX, z)) x = nextX
-        val nextZ = (z + dz).coerceIn(-limit, limit)
-        if (!Room.blocked(x, nextZ)) z = nextZ
+        val jump = pressed and InputState.bitFor(InputButton.A) != 0
+        body.step(dx, dz, jump, if (room == Room.TIDE) platforms else null)
         val ground = Room.floor(z)
-        if (!grounded) {
-            y += verticalSpeed
-            verticalSpeed--
-        }
-        if (grounded || y <= ground) {
-            y = ground
-            verticalSpeed = 0
-        }
-
+        camera.follow(x, ground, z)
+        val limit = Room.HALF - Room.RADIUS
         if (room == Room.EMBER && abs(x) <= 36 && abs(z - Room.CRYSTAL_Z) <= 36 && y - ground < 56) {
             collected = true
         }
@@ -108,42 +124,34 @@ class FirstFrame : PortableGame {
 
     private fun enter(id: Int, arrivalZ: Int) {
         room = id
-        x = 0
-        z = arrivalZ
-        y = Room.floor(z)
-        verticalSpeed = 0
+        body.reset(0, arrivalZ)
+        camera.yaw = 512
+        camera.snap(x, y, z)
+        phase = Room.TRAVEL
+        positionLift()
     }
 
-    private val cameraX get() = x / 2
-    private val cameraY get() = Room.floor(z) + 290
-    private val cameraZ get() = z / 2 + 365
+    private fun positionLift() {
+        // A triangle wave with one world unit of horizontal travel per tick.
+        val offset = abs(phase - Room.TRAVEL * 2) - Room.TRAVEL
+        lift.moveTo(Room.LIFT_X + offset, 58 + offset / 8, Room.SPAWN_Z)
+    }
 
-    // The camera is always above and south of the player. Clip the sight line
-    // from the player's chest to the obstacle's depth and height, then check
-    // its X span. Allow half a body width on each side of the line.
-    private fun obstructs(cx: Int, cz: Int, halfWidth: Int, halfDepth: Int, top: Int): Boolean {
-        val chest = y + 22
-        if (top < chest || cz + halfDepth < z) return false
-        val dz = cameraZ - z
-        val near = maxOf(0, cz - halfDepth - z)
-        val far = minOf(cz + halfDepth - z, dz * (top - chest) / (cameraY - chest))
-        if (near > far) return false
-        val a = (x - cx) * dz + (cameraX - x) * near
-        val b = (x - cx) * dz + (cameraX - x) * far
-        val limit = (halfWidth + Room.RADIUS / 2) * dz
-        return minOf(a, b) <= limit && maxOf(a, b) >= -limit
+    private fun obstructs(cx: Int, cz: Int, radius: Int, top: Int): Boolean {
+        val r = radius + Room.RADIUS / 2
+        return camera.obstructed(x, y + 22, z, cx - r, 0, cz - r, cx + r, top, cz + r)
     }
 
     private fun drawObstacles(render: RenderContext, side: Int) {
         val cx = side * Room.COLUMN_X
         val cz = Room.COLUMN_Z
         val floor = Room.floor(cz)
-        if (!obstructs(cx, cz, Room.COLUMN_RADIUS, Room.COLUMN_RADIUS, floor + Room.COLUMN_HEIGHT)) {
+        if (!obstructs(cx, cz, Room.COLUMN_RADIUS, floor + Room.COLUMN_HEIGHT)) {
             val column = if (room == Room.TIDE) Room.TIDE_COLUMN else Room.EMBER_COLUMN
             render.drawMesh3D(column, cx, floor, cz)
         }
         val post = side * (Room.DOOR + 12)
-        if (room == Room.EMBER && !obstructs(post, Room.HALF, 12, 12, Room.POST_HEIGHT)) {
+        if (room == Room.EMBER && !obstructs(post, Room.HALF, 12, Room.POST_HEIGHT)) {
             render.drawMesh3D(Room.SOUTH_POST, post, 0, Room.HALF)
         }
     }
@@ -151,10 +159,18 @@ class FirstFrame : PortableGame {
     override fun draw(render: RenderContext) {
         render.clear(if (room == Room.TIDE) 0xff583022.toInt() else 0xff492845.toInt())
         if (render.supportsWorld3D) {
-            // 1024 units per turn. Look north from behind the player. Follow the
-            // ground, so jumping never pulls the camera up.
-            render.drawWorld3D(room, cameraX, cameraY, cameraZ, 512, -100, 350)
+            render.drawWorld3D(room, camera.x, camera.y, camera.z, yaw, camera.pitch, 350)
             render.drawMesh3D(Room.PLAYER, x, y, z)
+            if (room == Room.TIDE) {
+                // Keep the rim visible while walking underneath the deck.
+                val obscured = camera.obstructed(
+                    x, y + 30, z,
+                    lift.x - lift.halfWidth, lift.y - 6, lift.z - lift.halfDepth,
+                    lift.x + lift.halfWidth, lift.y, lift.z + lift.halfDepth
+                )
+                if (!obscured) render.drawMesh3D(Room.LIFT, lift.x, lift.y, lift.z)
+                render.drawMesh3D(Room.LIFT_RIM, lift.x, lift.y, lift.z)
+            }
             if (room == Room.EMBER && !collected) {
                 render.drawMesh3D(Room.CRYSTAL, 0, Room.floor(Room.CRYSTAL_Z) + 38, Room.CRYSTAL_Z, spin)
             }
@@ -165,10 +181,18 @@ class FirstFrame : PortableGame {
         }
         render.fillRect(0, 208, 320, 32, 0xff28190f.toInt())
         val caption = when {
+            riding -> "RIDING THE LIFT"
             room == Room.TIDE && collected -> "HOME WITH CRYSTAL"
             room == Room.TIDE -> "ENTER NORTH GATE"
             collected -> "RETURN SOUTH"
             else -> "FIND THE CRYSTAL"
+        }
+        if (render.supportsWorld3D) {
+            // Point to north in the rotated view.
+            val nx = 236 - camera.worldX(0, 10)
+            val ny = 228 + camera.worldZ(0, 10)
+            render.drawLine(236, 228, nx, ny, -1)
+            render.drawText("N", nx - 2, ny - 8, 0xff62dcff.toInt(), 1)
         }
         render.drawText(caption, 12, 217, 0xffccff94.toInt(), 2)
     }
@@ -199,9 +223,19 @@ class FirstFrame : PortableGame {
                 radius * 2, radius * 2, ink)
         }
         if (room == Room.EMBER && !collected) render.fillRect(cx - 5, cy + Room.CRYSTAL_Z / 3 - 5, 10, 10, gold)
+        if (room == Room.TIDE) {
+            val lx = cx + lift.x / 3
+            val ly = cy + lift.z / 3
+            val w = lift.halfWidth / 3
+            val d = lift.halfDepth / 3
+            render.fillRect(lx - w, ly - d, w * 2, d * 2, ink)
+            render.fillRect(lx - w + 1, ly - d + 1, w * 2 - 2, d * 2 - 2, gold)
+            render.fillRect(lx - w + 3, ly - d + 3, w * 2 - 6, d * 2 - 6, 0xff5554d5.toInt())
+        }
         val px = cx + x / 3
         val py = cy + z / 3
         val top = py - (y - Room.floor(z)) / 4
+        render.drawLine(px, top, px + camera.worldX(0, 14), top + camera.worldZ(0, 14), -1)
         render.fillRect(px - 6, py - 4, 12, 10, ink)
         render.fillRect(px - 5, top - 6, 10, 10, 0xffccff94.toInt())
         render.fillRect(px - 3, top - 3, 6, 3, ink)

@@ -15,6 +15,35 @@ fun main(args: Array<String>) {
         box(-12, 0, -10, 12, Room.POST_HEIGHT, 10, dark(true))
         box(-8, 0, 10, 8, Room.POST_HEIGHT, 12, 0xffcf57)
     }
+    // Local Y = 0 is the contact plane. Only the instance moves at runtime.
+    val w = Room.LIFT_HALF_WIDTH
+    val d = Room.LIFT_HALF_DEPTH
+    world.mesh(Room.LIFT_RIM) {
+        val gold = 0xffcf57
+        box(-w, -6, -d, w, 0, -d + 5, gold)
+        box(-w, -6, d - 5, w, 0, d, gold)
+        box(-w, -6, -d + 5, -w + 5, 0, d - 5, gold)
+        box(w - 5, -6, -d + 5, w, 0, d - 5, gold)
+    }
+    world.mesh(Room.LIFT) {
+        // Join the arrows to the deck at shared edges. Overlaid triangles
+        // flicker as the depth buffer loses precision at a distance.
+        val red = 0xd55455
+        fun p(x: Int, z: Int) = Point(x, 0, z)
+        val edge = w - 5
+        val end = d - 5
+        quad(red, p(-14, -end), p(-14, end), p(14, end), p(14, -end))
+        for (side in listOf(-1, 1)) {
+            val x = side * 14
+            val outer = side * edge
+            val tip = p(side * 36, 0)
+            triangle(0xffef98, p(x, -16), p(x, 16), tip)
+            triangle(red, p(outer, -end), tip, p(outer, end))
+            for (z in listOf(-1, 1)) {
+                quad(red, p(x, z * 16), p(x, z * end), p(outer, z * end), tip)
+            }
+        }
+    }
     world.mesh(Room.PLAYER) {
         box(-14, 0, -10, -3, 10, 12, 0x45609e)
         box(3, 0, -10, 14, 10, 12, 0x45609e)

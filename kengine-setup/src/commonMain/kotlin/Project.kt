@@ -170,8 +170,12 @@ private fun Project.readme() = buildString {
     appendLine("```")
     appendLine()
     if (room) {
-        appendLine("The Mac launcher shows an overhead map. Use WASD or arrows to move, Space")
-        appendLine("to jump and Return to restart. Enter the north gate, collect the crystal")
+        appendLine("Use WASD or arrows to move, Space to jump and Return to restart.")
+        appendLine("Turn with Q/E and face north again with B. The map stays north-up.")
+        appendLine("The white line shows which way forward will take you.")
+        appendLine()
+        appendLine("Walk right under the gold-edged lift and jump to board it. Stand still")
+        appendLine("to ride it. For the main route, enter the north gate, collect the crystal")
         appendLine("and return south. Edit `src/commonMain/kotlin/MainGame.kt`")
     } else if (switch || desktop) {
         appendLine("Collect all five stars. Move with WASD or the arrows and reset with Space.")
@@ -200,6 +204,7 @@ private fun Project.readme() = buildString {
         appendLine("Run `./build-n64.sh` and open `build/n64/$artifact.z64` in ares.")
         if (room) {
             appendLine("The 3D view uses the stick or D-pad, A to jump and Start to restart.")
+            appendLine("Orbit with L/R or C-Left/C-Right. B faces north. Up follows the camera.")
             appendLine("Edit `src/jvmMain/kotlin/BakeRoom.kt` for the geometry. The script runs")
             appendLine("`./gradlew bakeRoom` to rebuild the mesh header and `rooms.bin` before compiling the ROM.")
             appendLine("Use `world.room(id)` for streamed scenery and `world.mesh(id)` for shared props.")
