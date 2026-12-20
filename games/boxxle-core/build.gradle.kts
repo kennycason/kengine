@@ -40,7 +40,7 @@ kenginePortableAssets {
 
 kotlin {
     jvm()
-    js(IR) {
+    js {
         browser()
         nodejs()
     }
@@ -54,7 +54,6 @@ kotlin {
         listOf(
             when (KengineHostTarget.name) {
                 "macosArm64" -> macosArm64()
-                "macosX64" -> macosX64()
                 "linuxX64" -> linuxX64()
                 "linuxArm64" -> linuxArm64()
                 "mingwX64" -> mingwX64()

@@ -62,7 +62,7 @@ repositories {
 
 kotlin {
     jvm()
-    js(IR) {
+    js {
         browser()
         nodejs()
     }
@@ -71,7 +71,6 @@ kotlin {
     val isArm64 = System.getProperty("os.arch") == "aarch64"
     val nativeTarget = when {
         hostOs == "Mac OS X" && isArm64 -> macosArm64()
-        hostOs == "Mac OS X" && !isArm64 -> macosX64()
         hostOs == "Linux" && isArm64 -> linuxArm64()
         hostOs == "Linux" && !isArm64 -> linuxX64()
         hostOs.startsWith("Windows") -> mingwX64()
@@ -82,14 +81,14 @@ kotlin {
     nativeTarget.apply {
         compilations["main"].cinterops {
             val libraryName by creating {
-                defFile = file("src/nativeInterop/cinterop/library_name.def")
+                definitionFile.set(file("src/nativeInterop/cinterop/library_name.def"))
                 compilerOpts("-I/usr/local/include")
             }
         }
 
         compilations["main"].compileTaskProvider.configure {
-            kotlinOptions {
-                freeCompilerArgs += listOf(
+            compilerOptions {
+                freeCompilerArgs.addAll(
                     "-opt-in=kotlinx.cinterop.ExperimentalForeignApi",
                     "-opt-in=kotlin.ExperimentalStdlibApi"
                 )

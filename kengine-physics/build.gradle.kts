@@ -10,7 +10,7 @@ repositories {
 
 kotlin {
     jvm()
-    js(IR) {
+    js {
         browser()
         nodejs()
     }
@@ -31,7 +31,6 @@ kotlin {
         listOf(
             when (KengineHostTarget.name) {
                 "macosArm64" -> macosArm64()
-                "macosX64" -> macosX64()
                 "linuxX64" -> linuxX64()
                 "linuxArm64" -> linuxArm64()
                 "mingwX64" -> mingwX64()
@@ -79,14 +78,14 @@ kotlin {
 
             compilations["main"].cinterops {
                 val chipmunk by creating {
-                    defFile = file("src/nativeInterop/cinterop/chipmunk.def")
+                    definitionFile.set(file("src/nativeInterop/cinterop/chipmunk.def"))
                     compilerOpts(PlatformConfig.compilerOpts)
                 }
             }
 
             compilations["main"].compileTaskProvider.configure {
-                kotlinOptions {
-                    freeCompilerArgs += listOf(
+                compilerOptions {
+                    freeCompilerArgs.addAll(
                         "-opt-in=kotlinx.cinterop.ExperimentalForeignApi",
                         "-opt-in=kotlin.ExperimentalStdlibApi"
                     )

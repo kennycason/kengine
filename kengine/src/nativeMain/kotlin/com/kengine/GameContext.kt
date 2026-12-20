@@ -91,7 +91,6 @@ class GameContext private constructor(
                 clock = ClockContext.get(),
                 contexts = contexts
             )
-                .also { it.initContexts() }
                 .also { currentContext = it }
         }
 

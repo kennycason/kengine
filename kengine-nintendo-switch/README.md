@@ -15,10 +15,12 @@ Without `-Pkengine.enableNintendoSwitch=true`, the public Switch tasks are disab
 
 Normal Kengine modules use the stock Kotlin Gradle plugin. This module uses the Kengine Kotlin/Native fork only from enabled Switch tasks that directly call `kotlinc-native` and `cinterop`.
 
+Nintendo Switch (`switch_arm64`) and Nintendo 64 (`n64_mips32`) share [Kengine's Kotlin fork](https://github.com/kennycason/kengine-kotlin), normally at `../kengine-kotlin` on `kengine/consoles`. See the [fork setup and build guide](../kengine-kotlin/README.md).
+
 The fork helper writes the machine-local compiler path to `kengine-kotlin/local.properties`:
 
 ```properties
-kengine.switch.kotlinNativeHome=/path/to/kengine-kotlin-nintendo-switch/kotlin-native/dist
+kengine.switch.kotlinNativeHome=/path/to/kengine-kotlin/kotlin-native/dist
 kengine.switch.kotlinTarget=switch_arm64
 ```
 

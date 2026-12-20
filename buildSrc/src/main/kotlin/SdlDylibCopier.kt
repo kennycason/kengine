@@ -6,14 +6,17 @@ import java.io.File
 
 class SdlDylibCopier(private val project: Project) {
 
-    private val isMacOS = PlatformConfig.isMacOS
-    private val isLinux = PlatformConfig.isLinux
-    private val isWindows = PlatformConfig.isWindows
+    private val isMacOS = PlatformConfig.isTargetMacOS
+    private val isLinux = PlatformConfig.isTargetLinux
+    private val isWindows = PlatformConfig.isTargetWindows
 
     private val msys2Root: String = System.getenv("MSYS2_ROOT") ?: "C:/msys64"
 
     private val searchPaths: List<String> = when {
+        KengineBuildTarget.dependencyRoot != null -> PlatformConfig.libPaths
         isMacOS -> listOf("/opt/homebrew/lib", "/usr/local/lib")
+        isLinux && KengineBuildTarget.name == "linuxArm64" ->
+            listOf("/usr/local/lib", "/usr/lib/aarch64-linux-gnu", "/usr/lib")
         isLinux -> listOf("/usr/local/lib", "/usr/lib/x86_64-linux-gnu", "/usr/lib")
         isWindows -> listOf("$msys2Root/mingw64/bin", "$msys2Root/mingw64/lib")
         else -> listOf("/usr/local/lib")
@@ -47,6 +50,11 @@ class SdlDylibCopier(private val project: Project) {
     }
 
     fun registerSDLDylibs() {
+        // Cross-built binaries are deployed with their target libraries by the
+        // application. Copying them into host-side test folders is both unused
+        // and incorrect (the host cannot load the target architecture).
+        if (KengineBuildTarget.isCrossCompilation) return
+
         val libBaseNames = when (project.name) {
             "kengine-3d" -> listOf("SDL3")
             "kengine-network" -> listOf("SDL3", "SDL3_net")

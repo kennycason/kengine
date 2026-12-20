@@ -1,7 +1,7 @@
 # Kengine Development Guidelines
 
 ## Project Overview
-Kengine is a **Kotlin/Native 2D game engine** built on SDL3. It uses a React-inspired functional hooks architecture for state management and context-based dependency injection. The engine compiles to native binaries on macOS (arm64/x64), Linux (arm64/x64), and Windows (MINGW x64).
+Kengine is a **Kotlin/Native 2D game engine** built on SDL3. It uses a React-inspired functional hooks architecture for state management and context-based dependency injection. The engine compiles to native binaries on macOS (arm64), Linux (arm64/x64), and Windows (MINGW x64). Kotlin 2.5 no longer supports the Intel macOS target.
 
 ## Module Structure
 ```
@@ -49,7 +49,8 @@ SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy ./kengine/build/bin/macosArm64/debug
 Tests are under `<module>/src/nativeTest/kotlin/`. Integration tests are suffixed `IT` and excluded from CI by default.
 
 ## Dependencies
-- **Kotlin**: 2.1.10 (Multiplatform)
+- **Kotlin compiler fork**: [kennycason/kengine-kotlin](https://github.com/kennycason/kengine-kotlin), checked out at `../kengine-kotlin` on `kengine/consoles`, provides Nintendo Switch (`switch_arm64`) and Nintendo 64 (`n64_mips32`) support. Both consoles use this unified fork through opt-in tasks; desktop builds use the published Kotlin Gradle plugin. Preserve both targets and keep the fork's upstream base aligned when updating Kotlin. See [kengine-kotlin/README.md](kengine-kotlin/README.md).
+- **Kotlin**: 2.5.0 (Multiplatform)
 - **JDK**: 17
 - **kotlinx-serialization-json**: 1.8.0
 - **kotlinx-coroutines-core**: 1.8.0

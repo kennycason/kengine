@@ -26,9 +26,9 @@ The engine work behind that demo lives mostly in:
 
 ### Kotlin/Native Target Track
 
-The compiler/build target work is the highest-priority N64 work. It should learn from the Switch path instead of starting over architecturally, but it should not share a Kotlin fork with Switch until the overlap is proven. Today, `kengine-kotlin` manages a sibling Kotlin fork for the experimental `switch_arm64` Kotlin/Native target, and `kengine-nintendo-switch` proves the shape we want: opt-in Gradle tasks, direct `kotlinc-native`/`cinterop` invocation from Kengine tasks, Kotlin static libraries, a small C host, converted assets, and portable command buffers owned by `:kengine-core`.
+Kengine maintains [its own Kotlin fork](https://github.com/kennycason/kengine-kotlin), checked out at `../kengine-kotlin` on the unified `kengine/consoles` branch. It provides both the Nintendo Switch `switch_arm64` and Nintendo 64 `n64_mips32` Kotlin/Native targets. Both console modules use opt-in Gradle tasks, direct `kotlinc-native`/`cinterop` invocation, Kotlin static libraries, a small C host, converted assets, and portable command buffers owned by `:kengine-core`.
 
-For Nintendo 64, the target name, ABI, linker flow, C host/toolchain, runtime constraints, and packaging format are still open decisions. Until those are resolved, the N64 target work should live in a separate local Kotlin fork, expected to be `kengine-kotlin-n64`, and should stay focused on compiler/runtime feasibility rather than production game code. A unified `kengine-kotlin-console` fork may make sense later, but not before Switch and N64 have both proven their target-specific probes.
+The earlier separate `kengine-kotlin-n64` and Switch checkouts have been superseded by the unified fork. Compiler paths are configured in `kengine-kotlin/local.properties`; preserve both targets and their runtime/toolchain changes when updating the fork's upstream Kotlin base. See [Kengine Kotlin Fork](../kengine-kotlin/README.md).
 
 ### Portable 2D Hardware Track
 

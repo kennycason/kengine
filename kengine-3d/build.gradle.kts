@@ -372,7 +372,6 @@ kotlin {
         listOf(
             when (KengineHostTarget.name) {
                 "macosArm64" -> macosArm64()
-                "macosX64" -> macosX64()
                 "linuxX64" -> linuxX64()
                 "linuxArm64" -> linuxArm64()
                 "mingwX64" -> mingwX64()
@@ -396,8 +395,8 @@ kotlin {
             }
 
             compilations["main"].compileTaskProvider.configure {
-                kotlinOptions {
-                    freeCompilerArgs += listOf(
+                compilerOptions {
+                    freeCompilerArgs.addAll(
                         "-opt-in=kotlinx.cinterop.ExperimentalForeignApi",
                         "-opt-in=kotlin.ExperimentalStdlibApi"
                     )

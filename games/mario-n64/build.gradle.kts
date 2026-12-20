@@ -105,7 +105,7 @@ repositories {
 
 kotlin {
     jvm()
-    js(IR) {
+    js {
         browser()
         nodejs()
     }
@@ -115,7 +115,6 @@ kotlin {
 
     when {
         hostOs == "Mac OS X" && isArm64 -> macosArm64()
-        hostOs == "Mac OS X" && !isArm64 -> macosX64()
         hostOs == "Linux" && isArm64 -> linuxArm64()
         hostOs == "Linux" && !isArm64 -> linuxX64()
         hostOs.startsWith("Windows") -> mingwX64()

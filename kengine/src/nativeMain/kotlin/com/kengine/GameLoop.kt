@@ -41,7 +41,10 @@ class GameLoop(
 
         val mouse = getMouseContext().mouse
         val viewContext = getViewContext()
-        useGameContext(cleanup = true) {
+        // The createGameContext wrapper owns this context's lifecycle. The
+        // loop only borrows it; cleaning it here causes SDL resources to be
+        // destroyed a second time when the outer owner exits.
+        useGameContext(cleanup = false) {
             while (isRunning) {
                 // poll events
                 eventContext.pollEvents()

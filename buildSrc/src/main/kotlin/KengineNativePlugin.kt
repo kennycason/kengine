@@ -32,7 +32,6 @@ class KengineNativePlugin : Plugin<Project> {
         // Detect native target
         val nativeTarget = when {
             hostOs == "Mac OS X" && isArm64 -> kotlin.macosArm64()
-            hostOs == "Mac OS X" && !isArm64 -> kotlin.macosX64()
             hostOs == "Linux" && isArm64 -> kotlin.linuxArm64()
             hostOs == "Linux" && !isArm64 -> kotlin.linuxX64()
             hostOs.startsWith("Windows") -> kotlin.mingwX64()
