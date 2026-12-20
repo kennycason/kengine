@@ -74,16 +74,31 @@ class PortableThirdPersonCamera(
     private var near = 0
     private var far = 0
 
-    /** Does the segment from the subject to the eye intersect this axis-aligned box? */
+    /** Test the whole vertical subject, from [targetY] to [targetY] + [targetHeight]. */
+    fun obstructed(
+        targetX: Int, targetY: Int, targetZ: Int, box: SolidBox3D, targetHeight: Int = 0
+    ): Boolean = obstructed(
+        targetX, targetY, targetZ, box.minX, box.minY, box.minZ,
+        box.maxX, box.maxY, box.maxZ, targetHeight
+    )
+
+    /** Zero height checks a single segment from the subject to the eye. */
     fun obstructed(
         targetX: Int, targetY: Int, targetZ: Int,
         minX: Int, minY: Int, minZ: Int,
-        maxX: Int, maxY: Int, maxZ: Int
+        maxX: Int, maxY: Int, maxZ: Int,
+        targetHeight: Int = 0
     ): Boolean {
         near = 0
         far = SCALE
-        return clip(targetX, x, minX, maxX) && clip(targetZ, z, minZ, maxZ) &&
-            clip(targetY, y, minY, maxY)
+        if (!clip(targetX, x, minX, maxX) || !clip(targetZ, z, minZ, maxZ)) return false
+        if (targetHeight == 0) return clip(targetY, y, minY, maxY)
+        // The eye and the upright target form a triangle. Across the clipped
+        // X/Z interval its bottom and top each reach an extreme at an end.
+        val head = targetY + targetHeight
+        val lowest = (y - targetY) * if (y >= targetY) near else far
+        val highest = (y - head) * if (y >= head) far else near
+        return lowest <= (maxY - targetY) * SCALE && highest >= (minY - head) * SCALE
     }
 
     private fun clip(start: Int, end: Int, low: Int, high: Int): Boolean {

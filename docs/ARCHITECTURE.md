@@ -106,7 +106,10 @@ HUD. The room uses +Y for height, +Z for south, 1024 angle units per turn and
 and [round-trip test](../kengine-setup/templates/room/FirstFrameTest.kt).
 
 [CharacterMotor3D](../kengine-core/src/commonMain/kotlin/com/kengine/three/CharacterMotor3D.kt)
-sweeps a square footprint against vertical walls and follows a height field.
+sweeps a square footprint against vertical walls and finite boxes.
+[North Gate II](../games/north-gate-n64/) uses the same boxes for
+collision, camera cutaways and mesh baking. A height field drives the
+walkable slope and the vertices of the terrain grid.
 A moving platform supplies its displacement to all riders on the same tick.
 [PortableThirdPersonCamera](../kengine-core/src/commonMain/kotlin/com/kengine/three/PortableThirdPersonCamera.kt)
 rotates movement into world space, follows a target and checks sight lines
@@ -122,8 +125,8 @@ pose. Extra draws never advance the animation.
 
 Use `N64World.room` for streamed opaque scenery and `N64World.mesh` for
 resident props. The [host](../kengine-n64/src/main/c/kengine_n64_rooms.h)
-reuses one room buffer and submits its color batches directly. This leaves
-all 16 resident cache entries available for shared meshes. See [packing and lifetime](NINTENDO_64.md#streaming-rooms-and-keeping-shared-meshes).
+reuses one room buffer and submits its color batches directly. The baker
+sizes the resident table for up to 64 shared meshes. See [packing and lifetime](NINTENDO_64.md#streaming-rooms-and-keeping-shared-meshes).
 
 Check [`render.supportsWorld3D`](../kengine-core/src/commonMain/kotlin/com/kengine/render/RenderContext.kt)
 inside `draw`. The N64 host enables it for GL builds with a mesh header.

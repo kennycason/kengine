@@ -261,13 +261,34 @@ route at KiB resolution. Physical hardware remains untested.
 
 The playable Sky Gate ROM grew from 480 to 496 KiB with seven robot poses.
 The two-room pack stayed at 5,712 bytes. Each pose has 132 triangles.
-The game draws one pose at a time and leaves three resident mesh slots free.
+The game draws one pose at a time. This build used 13 of the original 16 slots.
 
 The automated pose checks passed ten laps on JVM and Apple Silicon. In a
 separate ares v148 run, the animated replay showed 2,761 KiB used at frame
 217. After the first blink, frames 559, 790, 1,709 and 1,856 each showed
 2,785 KiB out of 7,266 KiB, with zero drops. The last sample was on the
 fourth lap with ten room reads. These samples cover the replay build.
+
+### North Gate II
+
+The [playable example](../games/north-gate-n64/README.md) builds a 496 KiB
+ROM. The JVM baker reported 25,126 bytes of resident vertex, triangle and
+color arrays. The linked GL resource table is 2,880 bytes for 20 slots,
+before display-list allocations. The two rooms contain 402 triangles each.
+Their 9,008-byte DragonFS pack shares a 4,528-byte buffer. An earlier version
+used 14,496 bytes. Coarser cells on planar terrain and fewer faces on the
+boundary towers reduced the pack while keeping both ramp breaks.
+
+The 900-tick [replay](../games/north-gate-n64/src/commonMain/kotlin/northgate/GateReplay.kt)
+alternates simulated D-pad and stick input. It visits both bridge levels,
+tests both ceilings, rides the lift, collects four crystals and returns
+home. The JVM and Apple Silicon tests check every resident ID across two laps.
+In ares v148 the replay showed 3,096 KiB of heap used at frame 71 and
+3,108 of 7,276 KiB at frames 371, 1,056 and 1,852. The last sample was in
+lap three after five room loads. All four samples showed zero drops and
+24–26 FPS. The playable ROM opened at 30 FPS at frame 100. These are
+emulator spot checks. Test on physical hardware before assuming a memory
+or frame budget.
 
 ### Profiling the platformer
 
@@ -295,8 +316,8 @@ Use that as history. Retest the current compiler, route and SDK.
    queued data lifetimes and measure the next surface wait too.
 4. **Budget the actor and cache.** Compare fixed camera, world only, actor only,
    both, then the replay routes. Count first-use list compilation separately.
-   The resident cache holds 16 meshes. World plus seven poses can occupy
-   eight entries. Entry 17 now counts as a drop. Opaque streamed rooms have
+   The baker sizes the resident table from the mesh count, up to 64.
+   Older headers default to 16. Exhaustion counts as a drop. Opaque streamed rooms have
    a dedicated slot. Textured cells still need explicit shared texture
    ownership and safe retirement after outstanding work.
    Keep two-sided material exceptions if experimenting with back-face culling.

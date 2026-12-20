@@ -103,8 +103,8 @@ round trip and a 205-tick lift ride with camera turns, a jump and a landing.
 Ease the stick forward to walk and push farther to run. The robot turns
 with its movement. Its feet stop when a wall blocks it or the lift carries
 it. Edit `playerMesh` in `MainGame.kt` to select poses and `robot` in the
-baker to change their shapes. Seven poses and six props use 13 of the
-16 resident mesh slots.
+baker to change their shapes. Seven poses and six props use 13 resident
+mesh slots. The baker reports raw geometry and room buffer sizes.
 
 Edit `src/jvmMain/kotlin/BakeRoom.kt` to change the meshes. Run `./gradlew bakeRoom`
 to inspect the header and `rooms.bin` under `build/generated/n64/` without

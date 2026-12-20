@@ -7,6 +7,7 @@ import com.kengine.math.IntRect
 import com.kengine.render.RenderContext
 import com.kengine.three.CharacterAnimation3D
 import com.kengine.three.CharacterAnimation3D.Motion
+import com.kengine.three.CharacterControls3D
 import com.kengine.three.CharacterMotor3D
 import com.kengine.three.HeightField3D
 import com.kengine.three.MovingPlatform3D
@@ -62,6 +63,7 @@ class FirstFrame : PortableGame {
         bounds = IntRect(-Room.HALF, -Room.HALF, Room.HALF * 2, Room.HALF * 2),
         walls = arrayOf(Room.column(-1), Room.column(1)), ground = Room
     )
+    private val controls = CharacterControls3D(speed = 5)
     private val animation = CharacterAnimation3D(runSpeed = 4, stepLength = 40)
     private val camera = PortableThirdPersonCamera(distance = 335, height = 260, pitch = -78)
     private val lift = MovingPlatform3D(Room.LIFT_HALF_WIDTH, Room.LIFT_HALF_DEPTH)
@@ -113,19 +115,10 @@ class FirstFrame : PortableGame {
         camera.yaw = if (input.isPressed(InputButton.B)) 512
             else (yaw - turn.coerceIn(-1, 1) * 4).coerceIn(384, 640)
 
-        val right = motion(input.leftStickX, input.axis(InputButton.LEFT, InputButton.RIGHT))
-        val forward = motion(input.leftStickY, input.axis(InputButton.DOWN, InputButton.UP))
-        var dx = camera.worldX(right, forward)
-        var dz = camera.worldZ(right, forward)
-        // Keep diagonal speed within five units per tick after rotation.
-        if (dx * dx + dz * dz > 25) {
-            val maxX = if (dz == 0) 5 else if (abs(dx) > abs(dz)) 4 else 3
-            val maxZ = if (dx == 0) 5 else if (abs(dz) > abs(dx)) 4 else 3
-            dx = dx.coerceIn(-maxX, maxX)
-            dz = dz.coerceIn(-maxZ, maxZ)
-        }
+        controls.read(input, camera)
+        val dz = controls.dz
         val jump = pressed and InputState.bitFor(InputButton.A) != 0
-        body.step(dx, dz, jump, if (room == Room.TIDE) platforms else null)
+        body.step(controls.dx, dz, jump, if (room == Room.TIDE) platforms else null)
         animation.update(body)
         val ground = Room.floor(z)
         camera.follow(x, ground, z)
@@ -137,11 +130,6 @@ class FirstFrame : PortableGame {
             if (room == Room.TIDE && z == -limit && dz < 0) enter(Room.EMBER, limit - 40)
             else if (room == Room.EMBER && z == limit && dz > 0) enter(Room.TIDE, -limit + 40)
         }
-    }
-
-    private fun motion(stick: Int, digital: Int): Int {
-        val strength = (abs(stick) * 5 + InputState.ANALOG_AXIS_MAX / 2) / InputState.ANALOG_AXIS_MAX
-        return if (strength == 0) digital * 5 else strength * stick.compareTo(0)
     }
 
     private fun enter(id: Int, arrivalZ: Int) {

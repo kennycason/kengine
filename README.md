@@ -192,6 +192,16 @@ fun main() {
 
 The Nintendo 64 ROM target lives in [`games/boxxle-n64/`](games/boxxle-n64/) and runs the shared [`boxxle-core`](games/boxxle-core/) game logic and assets.
 
+### [North Gate II](games/north-gate-n64/)
+
+Jump onto a bridge, walk underneath it and ride a lift through two streamed
+N64 rooms. The [example](games/north-gate-n64/README.md) includes a Mac
+collision map, a JVM asset baker and a replay ROM.
+
+```shell
+./gradlew :games:north-gate-n64:runN64 -Pkengine.enableNintendo64=true
+```
+
 ### [Snake 64](games/snake-n64/)
 
 A Nintendo 64 wireframe 3D shape-snake demo built on Kengine's portable command-buffer runtime.

@@ -40,9 +40,11 @@ class MovingPlatform3D(val halfWidth: Int, val halfDepth: Int) {
 
 /**
  * Fixed-tick movement for small integer worlds. X/Z use the two axes of [IntRect].
- * The body has a square footprint against full-height walls and a single foot
- * point on slopes and platforms. Grounded feet follow a continuous height field.
- * Start inside [bounds], clear of [walls]. Keep the rectangles and arrays for reuse.
+ * [walls] extend forever. [solids] block the square footprint on all six faces.
+ * Terrain and one-way platforms sample the foot center. [stepHeight] lets a
+ * grounded body step onto low boxes. [maxGroundChange] limits how far feet
+ * follow terrain up or down per tick, with continuous terrain by default.
+ * Use boxes for thin features since terrain is sampled at axis endpoints.
  */
 class CharacterMotor3D(
     private val radius: Int,
@@ -50,7 +52,11 @@ class CharacterMotor3D(
     private val bounds: IntRect,
     private val walls: Array<IntRect>,
     private val ground: HeightField3D,
-    private val gravity: Int = 1
+    private val gravity: Int = 1,
+    private val height: Int = radius * 2,
+    private val solids: Array<SolidBox3D> = emptyArray(),
+    private val stepHeight: Int = 0,
+    private val maxGroundChange: Int = Int.MAX_VALUE
 ) {
     var x = 0
         private set
@@ -60,6 +66,10 @@ class CharacterMotor3D(
         private set
     var grounded = true
         private set
+    /** Highest static support under the feet, including while airborne. */
+    var floorY = 0
+        private set
+    private var ceilingY = Int.MAX_VALUE
     var support: MovingPlatform3D? = null
         private set
     /** Last step's actual travel from movement input, excluding platform carry. */
@@ -71,17 +81,25 @@ class CharacterMotor3D(
     val rising get() = !grounded && speedY > 0
 
     init {
-        require(radius > 0 && jumpSpeed > 0 && gravity > 0)
+        require(radius > 0 && height > 0 && jumpSpeed > 0 && gravity > 0)
         require(bounds.w >= radius * 2 && bounds.h >= radius * 2)
+        require(stepHeight >= 0 && maxGroundChange >= 0)
     }
 
-    fun reset(x: Int, z: Int) {
+    fun reset(x: Int, z: Int) = reset(x, ground.heightAt(x, z), z)
+
+    /** Spawn clear of walls at the given foot height, e.g. on an upper floor. */
+    fun reset(x: Int, y: Int, z: Int) {
         this.x = x
+        this.y = y
         this.z = z
-        y = ground.heightAt(x, z)
+        findSurfaces()
+        require(y in floorY..ceilingY) { "Spawn intersects terrain or a solid" }
         travelX = 0
         travelZ = 0
-        land(null)
+        speedY = 0
+        support = null
+        grounded = y == floorY
     }
 
     /** Pass a jump edge, and the same active platforms to every rider this tick. */
@@ -93,39 +111,57 @@ class CharacterMotor3D(
         val dz = if (carried) riding.dz else 0
         val startX = x + dx
         val startZ = z + dz
-        move(moveX + dx, moveZ + dz)
+        val walking = grounded && !jumping && riding == null
+        val onTerrain = walking && (solids.isEmpty() || y == ground.heightAt(x, z))
+        val startY = y
+        val stepTop = if (walking) y + stepHeight else y
+        moveAxis(moveX + dx, true, stepTop, startY)
+        moveAxis(moveZ + dz, false, stepTop, startY)
         // A wall clipping the carry must not count as a step in reverse.
         travelX = (x - startX).coerceIn(minOf(0, moveX), maxOf(0, moveX))
         travelZ = (z - startZ).coerceIn(minOf(0, moveZ), maxOf(0, moveZ))
-        val floor = ground.heightAt(x, z)
-        if (grounded && !jumping) {
-            if (riding == null) {
-                y = floor
-                return
+        findSurfaces()
+
+        if (carried && riding.covers(x, z)) {
+            when {
+                // The one-way deck can continue through the floor or roof, leaving its rider behind.
+                riding.y > ceilingY -> hitCeiling()
+                riding.y < floorY -> {
+                    y = floorY
+                    support = null
+                }
+                else -> y = riding.y
             }
-            if (carried && riding.covers(x, z) && riding.y >= floor) {
-                y = riding.y
-                return
-            }
-            speedY = -gravity
+            return
         }
+
         if (jumping) speedY = jumpSpeed
+        else if (grounded) {
+            val limit = if (onTerrain && y == startY) maxGroundChange else stepHeight
+            speedY = if (y - floorY <= limit) floorY - y else -gravity
+        }
+        val nextY = y + speedY
+        if (speedY > 0 && nextY >= ceilingY) {
+            hitCeiling()
+            return
+        }
 
         // Cross the top in relative motion. A descending lift can move away
         // faster than the feet fall. Walking or jumping underneath stays free.
-        val nextY = y + speedY
         var landing: MovingPlatform3D? = null
         if (platforms != null && speedY <= 0) {
             for (index in platforms.indices) {
                 val deck = platforms[index]
-                if (deck.y >= floor && (landing == null || deck.y > landing.y) &&
+                if (deck.y in floorY..ceilingY && (landing == null || deck.y > landing.y) &&
                     y >= deck.y - deck.dy && nextY <= deck.y && deck.covers(x, z)
                 ) landing = deck
             }
         }
-        if (landing != null || nextY <= floor) {
-            y = landing?.y ?: floor
-            land(landing)
+        if (landing != null || nextY <= floorY) {
+            y = landing?.y ?: floorY
+            speedY = 0
+            grounded = true
+            support = landing
         } else {
             y = nextY
             speedY -= gravity
@@ -134,34 +170,98 @@ class CharacterMotor3D(
         }
     }
 
+    private fun hitCeiling() {
+        y = ceilingY
+        grounded = y == floorY
+        support = null
+        speedY = if (grounded) 0 else -gravity
+    }
+
     // Generic array iteration can allocate an ArrayIterator on Kotlin/Native.
     private fun isActive(deck: MovingPlatform3D, platforms: Array<MovingPlatform3D>): Boolean {
         for (index in platforms.indices) if (platforms[index] === deck) return true
         return false
     }
 
-    private fun land(deck: MovingPlatform3D?) {
-        speedY = 0
-        grounded = true
-        support = deck
+    private fun findSurfaces() {
+        floorY = ground.heightAt(x, z)
+        ceilingY = Int.MAX_VALUE
+        for (i in solids.indices) {
+            val box = solids[i]
+            if (!box.overlaps(x, z, radius)) continue
+            if (box.maxY <= y) floorY = maxOf(floorY, box.maxY)
+            else ceilingY = minOf(ceilingY, box.minY - height)
+        }
     }
 
-    // Sweep each axis to its first face. Exact contact on the other axis
-    // permits sliding, even for steps longer than the wall is thick.
-    private fun move(dx: Int, dz: Int) {
-        var toX = (x + dx).coerceIn(bounds.x + radius, bounds.x + bounds.w - radius)
-        for (wall in walls) {
-            if (z + radius <= wall.y || z - radius >= wall.y + wall.h) continue
-            if (x + radius <= wall.x) toX = minOf(toX, wall.x - radius)
-            if (x - radius >= wall.x + wall.w) toX = maxOf(toX, wall.x + wall.w + radius)
+    // Sweep each axis to the first blocking face, even for thin walls.
+    private fun moveAxis(delta: Int, alongX: Boolean, stepTop: Int, startY: Int) {
+        if (delta == 0) return
+        val from = if (alongX) x else z
+        val side = if (alongX) z else x
+        val low = if (alongX) bounds.x else bounds.y
+        val size = if (alongX) bounds.w else bounds.h
+        var to = (from + delta).coerceIn(low + radius, low + size - radius)
+        for (i in walls.indices) {
+            val wall = walls[i]
+            val near = if (alongX) wall.y else wall.x
+            val far = near + if (alongX) wall.h else wall.w
+            if (side + radius <= near || side - radius >= far) continue
+            val a = if (alongX) wall.x else wall.y
+            val b = a + if (alongX) wall.w else wall.h
+            if (from + radius <= a) to = minOf(to, a - radius)
+            if (from - radius >= b) to = maxOf(to, b + radius)
         }
-        x = toX
-        var toZ = (z + dz).coerceIn(bounds.y + radius, bounds.y + bounds.h - radius)
-        for (wall in walls) {
-            if (x + radius <= wall.x || x - radius >= wall.x + wall.w) continue
-            if (z + radius <= wall.y) toZ = minOf(toZ, wall.y - radius)
-            if (z - radius >= wall.y + wall.h) toZ = maxOf(toZ, wall.y + wall.h + radius)
+        val sweepEnd = to
+        for (i in solids.indices) {
+            val box = solids[i]
+            if (box.maxY <= y || box.minY >= y + height) continue
+            val near = if (alongX) box.minZ else box.minX
+            val far = if (alongX) box.maxZ else box.maxX
+            if (side + radius <= near || side - radius >= far) continue
+            val a = if (alongX) box.minX else box.minZ
+            val b = if (alongX) box.maxX else box.maxZ
+            val stop = if (delta > 0) a - radius else b + radius
+            if (delta > 0 && (stop < from || stop >= to)) continue
+            if (delta < 0 && (stop > from || stop <= to)) continue
+            if (box.maxY <= stepTop && hasHeadroom(alongX, sweepEnd, box.maxY)) continue
+            to = stop
         }
-        z = toZ
+        if (to == from) return
+        val tx = if (alongX) to else x
+        val tz = if (alongX) z else to
+        // Terrain affects the final vertical sweep. Raising the feet here
+        // would boost uphill jumps and make diagonal travel depend on the
+        // terrain at the intermediate corner.
+        if (solids.isNotEmpty() || maxGroundChange != Int.MAX_VALUE) {
+            val terrain = ground.heightAt(tx, tz)
+            if (terrain - startY > maxGroundChange) return
+            if (terrain > y && !hasHeadroom(alongX, to, terrain)) return
+        }
+        if (stepTop > y) {
+            var step = y
+            for (i in solids.indices) {
+                val box = solids[i]
+                if (box.maxY <= stepTop && box.minY < y + height && box.overlaps(tx, tz, radius)) {
+                    step = maxOf(step, box.maxY)
+                }
+            }
+            y = step
+        }
+        x = tx
+        z = tz
+    }
+
+    private fun hasHeadroom(alongX: Boolean, to: Int, feet: Int): Boolean {
+        val tx = if (alongX) to else x
+        val tz = if (alongX) z else to
+        for (i in solids.indices) {
+            val box = solids[i]
+            if (box.minY < y + height || box.minY >= feet + height) continue
+            if (maxOf(x, tx) + radius > box.minX && minOf(x, tx) - radius < box.maxX &&
+                maxOf(z, tz) + radius > box.minZ && minOf(z, tz) - radius < box.maxZ
+            ) return false
+        }
+        return true
     }
 }

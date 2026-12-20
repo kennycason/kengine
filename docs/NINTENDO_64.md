@@ -4,7 +4,7 @@ Kengine builds N64 homebrew ROMs with a custom Kotlin/Native compiler and a
 libdragon C host. The desktop SDL GPU demos and the N64 renderer share ideas,
 math and offline source assets. Their runtime rendering APIs differ.
 
-- [Build commands](#build-commands) cover the four game targets and prerequisites.
+- [Build commands](#build-commands) cover the game targets and prerequisites.
 - [First frame](examples/first-frame/README.md#build-an-n64-rom) builds a game from a separate directory without a settings edit.
 - [Performance study](N64_PERFORMANCE.md) covers memory, asset packing, visibility,
   presentation, storage limits and proposed benchmarks.
@@ -43,6 +43,7 @@ The ROM lands in the game's `build/n64/` directory.
 | Module | What it exercises |
 |---|---|
 | [boxxle-n64](../games/boxxle-n64/build.gradle.kts) | Delegates to `boxxle-core` with N64 timing. Imports sprites and effects and explicitly adds the main music track |
+| [north-gate-n64](../games/north-gate-n64/) | Original third-person platformer with two streamed rooms, layered collision and a replay ROM |
 | [snake-n64](../games/snake-n64/) | Software-projected wireframe game through the 2D command buffer |
 | [n64-demo](../games/n64-demo/README.md) | OBJ/MTL model lab, software projection, asset preflight and sound |
 | [mario-n64](../games/mario-n64/build.gradle.kts) | Baked meshes, collision grid, pose selection and the libdragon GL renderer |
@@ -61,8 +62,15 @@ Use distinct nonzero IDs across both kinds of geometry.
 
 | Baker call | Render command | Lifetime |
 |---|---|---|
-| `world.mesh(id) { … }` | `drawMesh3D` or `drawWorld3D` | Resident header data and up to 16 cached GL meshes |
+| `world.mesh(id) { … }` | `drawMesh3D` or `drawWorld3D` | Resident header data and one GL slot per baked mesh |
 | `world.room(id) { … }` | `drawWorld3D` | One buffer sized for the largest room, drawn directly from packed index batches |
+
+The generated header sizes the GL table for the resident mesh count.
+The baker rejects more than 64 meshes. Older headers without a count
+keep 16 slots. A room-only build reserves one unused slot. Each slot
+costs 144 bytes on this target before first-use GL allocations.
+`world.report()` gives raw geometry sizes, pack size and the largest
+room buffer. Leave headroom for descriptors, display lists and textures.
 
 The generated script runs `./gradlew bakeRoom` before building the ROM.
 The game sets two properties in `n64.gradle.kts`.
@@ -103,6 +111,22 @@ Kotlin. See [controls and replay](../kengine-setup/README.md#play-the-3d-room).
   once. Supply X/Z bounds, solid wall rectangles and a continuous terrain
   height query. Call `reset(x, z)` at spawn and on room changes. The two
   rectangle axes are X and Z. The walls extend through the full height.
+- For bridges, caves and ledges, set `height` and pass an array of
+  [SolidBox3D](../kengine-core/src/commonMain/kotlin/com/kengine/three/SolidBox3D.kt)
+  bounds in `solids`. Use `reset(x, y, z)` for an upper-floor spawn.
+  The square body slides along sides, lands on the highest crossed top,
+  and stops rising at the nearest ceiling. Its `floorY` excludes moving
+  decks. Check `support` for a ride. A rising lift releases a rider at a roof.
+- `stepHeight` defaults to zero. Raise it to climb low boxes and follow
+  shallow steps down. Set `maxGroundChange` to the largest expected terrain
+  height change in one tick. Higher rises block that axis and larger drops
+  start a fall. The default follows continuous terrain. Terrain samples use
+  the center at axis endpoints, so use solids for thin barriers.
+- Author the geometry from the same data. Use `box(bounds, rgb)` for a
+  solid and `terrain(ground, xs, zs) { column, row -> rgb }` for a grid.
+  Include every slope break in the sorted grid edges. Between samples the
+  renderer interpolates planar triangles. A curved or stepped height function
+  needs an appropriate grid or separate geometry.
 - Call `MovingPlatform3D.moveTo` once per tick before stepping any riders,
   including ticks when the platform stands still. Pass the same active
   platform array to each motor. A jump edge detaches the rider immediately.
@@ -121,6 +145,21 @@ Kotlin. See [controls and replay](../kengine-setup/README.md#play-the-3d-room).
   after movement to keep jumps out of the camera motion. Call `snap` when
   the player teleports. The room limits yaw to 384–640 and uses the
   eye-to-player segment to hide props.
+- [CharacterControls3D](../kengine-core/src/commonMain/kotlin/com/kengine/three/CharacterControls3D.kt)
+  reads stick and digital input, rotates through the camera and limits diagonal
+  speed. Keep one instance and call `controls.read(input, camera)` before
+  `body.step(controls.dx, controls.dz, jump, platforms)`.
+
+[North Gate II](../games/north-gate-n64/) uses the same box for collision,
+baking and a vertical camera target. Keep obscuring geometry in separate
+resident meshes so the game can hide individual spans.
+
+```kotlin
+// Within draw, after the world command. The mesh was baked at world coordinates.
+if (!camera.obstructed(body.x, body.y + 4, body.z, bridge, targetHeight = 46)) {
+    render.drawMesh3D(bridgeId, 0, 0, 0)
+}
+```
 
 ## Working Principles
 
@@ -301,7 +340,7 @@ python3 tools/extract_glb_animations.py "$HOME/code/mario64-assets/assets/models
 
 ### Milestone 6 — Console reliability
 
-Keep all four game ROMs building with the same compiler used by Switch.
+Keep all game ROMs building with the same compiler used by Switch.
 Record real hardware results separately from emulator boots and offline tests.
 For measurements and follow-ups see the [N64 performance study](N64_PERFORMANCE.md).
 
@@ -321,6 +360,16 @@ in a suitable emulator.
   :kengine-n64:validateN64KotlinToolchain :kengine-n64:n64GameInfo
 sh kengine-n64/test-runtime-stubs.sh
 ```
+
+### North Gate II
+
+```sh
+./gradlew :games:north-gate-n64:jvmTest :games:north-gate-n64:bakeWorld
+./gradlew -Pkengine.enableNintendo64=true :games:north-gate-n64:buildN64Z64
+```
+
+See [the walkthrough and replay](../games/north-gate-n64/README.md).
+The ROM task runs the JVM baker automatically.
 
 ### Model lab and 3D platformer
 

@@ -64,6 +64,7 @@ fun main(args: Array<String>) {
             triangle(if (i % 2 == 0) 0xff8c45 else 0xe65736, b, a, Point(0, -30, 0))
         }
     }
+    println(world.report())
     val output = File(args[0])
     output.parentFile.mkdirs()
     output.writeText(world.header())
@@ -127,15 +128,12 @@ private fun N64World.Mesh.courtyard(ember: Boolean) {
     fun floor(x: Int, z: Int) = Point(x, Room.floor(z), z)
 
     // Place a vertex row at each end of the slope to match collision heights.
-    val rows = listOf(-half, -200, -Room.RAMP, 0, Room.RAMP, 200, half)
+    val rows = intArrayOf(-half, -200, -Room.RAMP, 0, Room.RAMP, 200, half)
+    val columns = IntArray(7) { (it - 3) * 100 }
+    terrain(Room, columns, rows) { col, row -> tiles[(col + row + 1) and 1] }
     for (row in 0 until rows.lastIndex) {
         val z0 = rows[row]
         val z1 = rows[row + 1]
-        for (i in -3 until 3) {
-            val x = i * 100
-            val color = tiles[(i + row) and 1]
-            quad(color, floor(x, z0), floor(x, z1), floor(x + 100, z1), floor(x + 100, z0))
-        }
         for (s in listOf(-1, 1)) {
             val x = s * half
             val a = floor(x, z0)

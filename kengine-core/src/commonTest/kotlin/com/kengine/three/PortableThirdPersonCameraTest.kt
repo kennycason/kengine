@@ -40,6 +40,17 @@ class PortableThirdPersonCameraTest {
         assertEquals(250, camera.z)
     }
 
+    @Test fun aThinBeamCanBlockTheTorsoWhileMissingBothFeetAndHead() {
+        val beam = SolidBox3D(-5, 49, 49, 5, 51, 51)
+        assertFalse(camera.obstructed(0, 0, 0, beam))
+        assertFalse(camera.obstructed(0, 40, 0, beam))
+        assertTrue(camera.obstructed(0, 0, 0, beam, targetHeight = 40))
+        assertFalse(camera.obstructed(0, 52, 0, beam, targetHeight = 40))
+        camera.snap(0, -80, 0)
+        assertTrue(camera.obstructed(0, 80, 0, beam, targetHeight = 40))
+        assertFalse(camera.obstructed(0, 5, 0, beam, targetHeight = 40))
+    }
+
     @Test fun clipsTheFiniteSightLineOnAllThreeAxes() {
         fun blocked(x: Int, z: Int, top: Int = 80) =
             camera.obstructed(0, 20, 0, x - 5, 0, z - 5, x + 5, top, z + 5)

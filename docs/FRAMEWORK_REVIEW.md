@@ -29,7 +29,10 @@ The [asset builder](../kengine-core/src/jvmMain/kotlin/com/kengine/n64/N64World.
 streams opaque rooms from DragonFS and keeps shared meshes resident. The
 looping test cycles through 20 room IDs using two layouts. It also covers
 jumping onto a moving platform, turning the camera through both limits,
-riding through reversals and stepping off. Next measure transition time
+riding through reversals and stepping off.
+[North Gate II](../games/north-gate-n64/README.md) adds a separate replay
+for the bridge, cave, low ceilings, lift and return trip. It exercises 20
+resident meshes across two streamed rooms. Next measure transition time
 with larger rooms. See the [3D boundary](ARCHITECTURE.md#sharing-3d-gameplay).
 
 ## 1. Make installation reliable

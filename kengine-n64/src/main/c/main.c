@@ -792,7 +792,14 @@ static int w3d_bucket_next[WORLD3D_MAX_VISIBLE];
 /* GL-based 3D world renderer — hardware vertex transform, clipping, Z-buffer */
 #ifdef KENGINE_N64_USE_GL
 
-#define WORLD3D_GL_MAX_MESHES 16
+/* Legacy mesh headers have no count. Keep one legal array slot for room-only builds. */
+#ifndef KENGINE_N64_RESIDENT_MESH_COUNT
+#define KENGINE_N64_RESIDENT_MESH_COUNT 16
+#endif
+#if KENGINE_N64_RESIDENT_MESH_COUNT < 0 || KENGINE_N64_RESIDENT_MESH_COUNT > 64
+#error "Resident mesh count exceeds the N64World budget"
+#endif
+#define WORLD3D_GL_MAX_MESHES (KENGINE_N64_RESIDENT_MESH_COUNT > 0 ? KENGINE_N64_RESIDENT_MESH_COUNT : 1)
 #define WORLD3D_GL_MAX_TEXTURES 32
 #define WORLD3D_GL_INDEX_BATCH_TRIANGLES 256
 

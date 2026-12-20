@@ -64,6 +64,7 @@ modules.addAll(
         "games:rubiks-cube-3d",
         "games:nintendo-switch-2d-diagnostics",
         "games:n64-demo",
+        "games:north-gate-n64",
         "games:snake-n64"
     )
 )

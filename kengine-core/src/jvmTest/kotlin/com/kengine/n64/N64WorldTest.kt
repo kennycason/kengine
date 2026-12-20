@@ -1,5 +1,7 @@
 package com.kengine.n64
 
+import com.kengine.three.HeightField3D
+import com.kengine.three.SolidBox3D
 import java.nio.ByteBuffer
 import kotlin.test.*
 
@@ -11,6 +13,35 @@ class N64WorldTest {
         assertEquals(header, world.header())
         assertContains(header, "{ 42, 8, 12, 3, 3, 0,")
         assertContains(header, "    -16776961,")
+    }
+
+    @Test fun terrainSharesRampBreaksWithTheHeightField() {
+        val floor = HeightField3D { x, z -> x + maxOf(0, -z / 2) }
+        val xs = intArrayOf(-4, 8)
+        val zs = intArrayOf(-10, 0, 20)
+        val world = N64World()
+        world.mesh(1) { terrain(floor, xs, zs) { _, row -> row } }
+        assertContains(world.header(), "{ 1, 6, 4, 2, 3, 0,")
+        assertContains(world.header(), "    8, 13, -10,")
+        assertContains(world.header(), "    -4, -4, 0,")
+        for (bad in listOf(intArrayOf(), intArrayOf(0), intArrayOf(0, 0), intArrayOf(1, 0))) {
+            assertFailsWith<IllegalArgumentException> { world.room(2) { terrain(floor, bad, zs) { _, _ -> 0 } } }
+        }
+    }
+
+    @Test fun sharedBoundsAndResidentBudgetAreReflectedInTheHeader() {
+        val box = SolidBox3D(-7, 18, -13, 40, 23, 16)
+        val world = N64World()
+        world.room(80) { box(box, 0xffffff) }
+        assertContains(world.header(), "#define KENGINE_N64_RESIDENT_MESH_COUNT 0")
+        world.mesh(1) { box(box, 0xffffff) }
+        assertContains(world.header(), "    -7, 18, -13,")
+        assertContains(world.header(), "    40, 23, 16,")
+        assertContains(world.report(), "1/64 resident meshes (252 bytes)")
+        assertContains(world.report(), "176 bytes in the shared room buffer")
+        for (id in 2..64) world.mesh(id) { box(box, 0xffffff) }
+        assertContains(world.header(), "#define KENGINE_N64_RESIDENT_MESH_COUNT 64")
+        assertFailsWith<IllegalArgumentException> { world.mesh(65) { error("cache overflow") } }
     }
 
     @Test fun roomsUseOneAlignedBufferAndHaveBigEndianGeometry() {
@@ -58,6 +89,5 @@ class N64WorldTest {
         assertFailsWith<IllegalArgumentException> { N64World.Point(0, -32769, 0) }
         for (id in 1..16) world.mesh(id) { box(0, 0, 0, 1, 2, 3, 0xffffff) }
         assertFailsWith<IllegalArgumentException> { world.mesh(1) { error("duplicate") } }
-        assertFailsWith<IllegalArgumentException> { world.mesh(17) { error("cache overflow") } }
     }
 }

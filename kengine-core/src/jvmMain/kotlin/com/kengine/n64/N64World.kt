@@ -1,5 +1,7 @@
 package com.kengine.n64
 
+import com.kengine.three.HeightField3D
+import com.kengine.three.SolidBox3D
 import java.io.ByteArrayOutputStream
 import java.io.DataOutputStream
 
@@ -8,13 +10,20 @@ import java.io.DataOutputStream
  * game units. Pass colors as 0xRRGGBB. No geometry builder runs on the console.
  */
 class N64World {
+    companion object {
+        // The host allocates only the slots declared in the generated header.
+        const val MAX_RESIDENT_MESHES = 64
+    }
+
     private val meshes = linkedMapOf<Int, Mesh>()
 
     private val rooms = linkedMapOf<Int, ByteArray>()
 
     /** Permanently resident geometry, available to both world and instance commands. */
     fun mesh(id: Int, build: Mesh.() -> Unit) {
-        require(meshes.size < 16) { "The N64 GL cache holds 16 resident meshes" }
+        require(meshes.size < MAX_RESIDENT_MESHES) {
+            "Exceeded $MAX_RESIDENT_MESHES resident meshes. Bake static scenery with room()."
+        }
         meshes[id] = buildMesh(id, build)
     }
 
@@ -34,6 +43,17 @@ class N64World {
     fun roomPack(): ByteArray = ByteArrayOutputStream().apply {
         rooms.values.forEach { write(it) }
     }.toByteArray()
+
+    /** Raw payload sizes. Linker padding, descriptors and GL display lists are extra. */
+    fun report(): String {
+        val geometryBytes = meshes.values.sumOf {
+            it.vertices.size * 6 + it.triangleCount * 16 + it.faces.size * 4
+        }
+        val largest = rooms.values.maxOfOrNull { it.size } ?: 0
+        return "${meshes.size}/$MAX_RESIDENT_MESHES resident meshes ($geometryBytes bytes), " +
+            "${rooms.size} streamed rooms (${rooms.values.sumOf { it.size }} bytes), " +
+            "$largest bytes in the shared room buffer"
+    }
 
     data class Point(val x: Int, val y: Int, val z: Int) {
         init {
@@ -65,6 +85,31 @@ class N64World {
             triangle(rgb, a, b, c)
             triangle(rgb, a, c, d)
         }
+
+        /**
+         * Sample the same terrain as the motor at the supplied grid edges.
+         * Include each slope break. The interior of each triangle is planar.
+         */
+        fun terrain(
+            ground: HeightField3D, xs: IntArray, zs: IntArray,
+            color: (column: Int, row: Int) -> Int
+        ) {
+            fun increasing(edges: IntArray) = edges.size >= 2 &&
+                (1..edges.lastIndex).all { edges[it] > edges[it - 1] }
+            require(increasing(xs) && increasing(zs)) { "Terrain needs increasing X and Z edges" }
+            fun row(z: Int) = Array(xs.size) { i -> Point(xs[i], ground.heightAt(xs[i], z), z) }
+            var previous = row(zs[0])
+            for (j in 0 until zs.lastIndex) {
+                val next = row(zs[j + 1])
+                for (i in 0 until xs.lastIndex) {
+                    quad(color(i, j), previous[i], next[i], next[i + 1], previous[i + 1])
+                }
+                previous = next
+            }
+        }
+
+        fun box(bounds: SolidBox3D, rgb: Int) =
+            box(bounds.minX, bounds.minY, bounds.minZ, bounds.maxX, bounds.maxY, bounds.maxZ, rgb)
 
         /** Separate shades on the side faces give depth without runtime lights. */
         fun box(x0: Int, y0: Int, z0: Int, x1: Int, y1: Int, z1: Int, rgb: Int) {
@@ -130,6 +175,7 @@ class N64World {
         require(meshes.isNotEmpty() || rooms.isNotEmpty())
         appendLine("#pragma once")
         appendLine("#include \"kengine_n64_world_mesh_types.h\"")
+        appendLine("#define KENGINE_N64_RESIDENT_MESH_COUNT ${meshes.size}")
         val records = mutableListOf<String>()
         meshes.entries.forEachIndexed { i, (id, mesh) ->
             val name = "mesh_$i"
