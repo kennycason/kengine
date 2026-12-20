@@ -715,6 +715,12 @@ fun registerGameBuildTasks(
 ): N64GameRegistration {
     val artifactBaseName = extension.artifactBaseName.get()
     val displayName = extension.displayName.get()
+    val updateHz = extension.updateHz.get()
+    require(updateHz in 0..60) { "N64 updateHz must be in 0..60" }
+    val hostFlags = buildList {
+        if (updateHz > 0) add("-DKENGINE_N64_UPDATE_HZ=$updateHz")
+        if (!extension.showPerformanceOverlay.get()) add("-DKENGINE_N64_HIDE_PERF=1")
+    }
     val mainClass = extension.mainClass.get()
     val taskPrefix = kengineN64TaskPrefix(artifactBaseName)
     val buildTaskName = kengineN64BuildTaskName(artifactBaseName)
@@ -1367,6 +1373,8 @@ fun registerGameBuildTasks(
         inputs.file(bridgeHeader)
         inputs.file(kotlinApiHeader)
         inputs.file(file("src/main/c/main.c"))
+        inputs.file(file("src/main/c/kengine_n64_clock.h"))
+        inputs.property("hostFlags", hostFlags)
         inputs.file(file("src/main/c/kengine_n64_world_mesh_types.h"))
         inputs.file(file("src/main/c/kengine_n64_rooms.h"))
         inputs.files(worldMeshHeader).withPathSensitivity(PathSensitivity.NONE)
@@ -1386,6 +1394,7 @@ fun registerGameBuildTasks(
             staging.resolve("build").mkdirs()
 
             file("src/main/c/main.c").copyTo(staging.resolve("src/main.c"), overwrite = true)
+            file("src/main/c/kengine_n64_clock.h").copyTo(staging.resolve("src/kengine_n64_clock.h"), overwrite = true)
             file("src/main/c/kengine_n64_rooms.h").copyTo(staging.resolve("src/kengine_n64_rooms.h"), overwrite = true)
             file("src/main/c/kengine_n64_world_mesh_types.h").copyTo(
                 staging.resolve("src/kengine_n64_world_mesh_types.h"),
@@ -1475,6 +1484,7 @@ fun registerGameBuildTasks(
                 |.PHONY: all
                 |
                 |CFLAGS += -I${'$'}(CURDIR)/kotlin -I${'$'}(CURDIR)/src
+                |CFLAGS += ${hostFlags.joinToString(" ")}
                 |LDFLAGS += --no-warn-mismatch$spriteDefs$soundDefs$worldMeshDefs$glLibs
                 |OBJS = ${'$'}(BUILD_DIR)/main.o$spriteObjs$soundObjs
                 |KOTLIN_LIB = ${'$'}(CURDIR)/kotlin/$libName.a
@@ -1507,6 +1517,8 @@ fun registerGameBuildTasks(
         }
 
         inputs.file(file("src/main/c/main.c"))
+        inputs.file(file("src/main/c/kengine_n64_clock.h"))
+        inputs.property("hostFlags", hostFlags)
         inputs.file(file("src/main/c/kengine_n64_world_mesh_types.h"))
         inputs.file(kotlinApiHeader)
         outputs.file(mainObject)
@@ -1519,6 +1531,7 @@ fun registerGameBuildTasks(
                 buildList {
                     add(mips64Tool("mips64-elf-gcc").absolutePath)
                     addAll(n64CFlags)
+                    addAll(hostFlags)
                     add("-I${file("src/main/c")}")
                     add("-I${kotlinStaticLib.get().asFile.parentFile.absolutePath}")
                     add("-I${gameOutputDir.get().dir("generated").asFile.absolutePath}")

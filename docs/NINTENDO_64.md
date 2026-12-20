@@ -53,6 +53,31 @@ A wrapper applies `kengine.n64-game` and sets `mainClass` to a no-argument
 sources. `assetsFrom` imports portable sprites and sound effects. Add individual
 tracks with `music` to control resident PCM size.
 
+### Simulation timing and diagnostics
+
+By default the N64 host updates once per rendered frame and displays performance
+counters. For a game whose jumps and acceleration are tuned in 60 Hz ticks, set
+these options in the game's N64 wrapper.
+
+```kotlin
+kengineN64 {
+    updateHz.set(60)
+    showPerformanceOverlay.set(false)
+}
+```
+
+`updateHz` accepts 1–60, or 0 for the default cadence. The host waits until the
+next tick before polling the controller. If rendering falls behind, it runs up to
+four update/audio pairs with the same input sample and draws once. Longer stalls
+skip the remaining overdue ticks. Detect button edges in `update` using the
+previous mask. The overlay reports presented frames per second, so a 30 FPS
+scene can still advance the simulation at 60 Hz.
+
+For GL games with sound, the host fills available audio buffers between scenes
+and during long waits. This keeps the mixer's RSP work out of display list
+recording. Avoid long blocking work in a scene because it can drain the buffers.
+Other games keep the audio interrupt callback.
+
 ### Streaming rooms and keeping shared meshes
 
 The [room baker](../kengine-setup/templates/room/BakeRoom.kt) runs on the JVM.

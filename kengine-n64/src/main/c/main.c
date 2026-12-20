@@ -2,6 +2,9 @@
 #include <stdbool.h>
 #include <string.h>
 #include <libdragon.h>
+#ifdef KENGINE_N64_UPDATE_HZ
+#include "kengine_n64_clock.h"
+#endif
 #ifndef KENGINE_N64_USE_RDPQ_RENDER
 #define KENGINE_N64_USE_RDPQ_RENDER 0
 #endif
@@ -135,14 +138,28 @@ static kengine_pcm_wave_t g_sound_waves[KENGINE_AUDIO_NUM_CHANNELS];
 static int g_current_music_asset_id = 0;
 static int g_current_music_volume = -1;
 
+#ifdef KENGINE_N64_USE_GL
+/* The RSP mixer cannot enter high priority mode while glNewList is recording
+ * a block. Fill GL games' buffers synchronously between scenes, never in AI. */
+static void kengine_fill_audio(void) {
+    for (int i = 0; i < 4 && audio_can_write(); ++i) {
+        short* buffer = audio_write_begin();
+        mixer_poll(buffer, audio_get_buffer_length());
+        audio_write_end();
+    }
+}
+#else
 static void kengine_audio_callback(int16_t* buffer, size_t nsamples) {
     mixer_poll(buffer, nsamples);
 }
+#endif
 
 static void kengine_audio_init(void) {
     audio_init(KENGINE_AUDIO_SAMPLE_RATE, 4);
     mixer_init(KENGINE_AUDIO_NUM_CHANNELS);
+#ifndef KENGINE_N64_USE_GL
     audio_set_buffer_callback(kengine_audio_callback);
+#endif
     audio_write_silence();
 }
 
@@ -1299,6 +1316,9 @@ static void draw_perf_overlay(
     int audio_dropped,
     KengineFrameTiming timing
 ) {
+#ifdef KENGINE_N64_HIDE_PERF
+    return;
+#endif
     char buf[80];
     uint32_t color = graphics_make_color(0x9A, 0xF0, 0xB8, 0xC0);
     int fps_x10 = (int)(display_get_fps() * 10.0f + 0.5f);
@@ -1455,10 +1475,12 @@ static int translate_input(joypad_inputs_t inputs, joypad_buttons_t held, joypad
     if (held.r || pressed.r) mask |= KENGINE_INPUT_R;
     if (held.z || pressed.z) mask |= KENGINE_INPUT_Z;
 
-    int stick_x = (inputs.stick_x < -STICK_DEADZONE || inputs.stick_x > STICK_DEADZONE)
-        ? inputs.stick_x : 0;
-    int stick_y = (inputs.stick_y < -STICK_DEADZONE || inputs.stick_y > STICK_DEADZONE)
-        ? inputs.stick_y : 0;
+    // Keep both components of an active stick for shallow aiming angles. The
+    // digital directions above still have their own per-axis thresholds.
+    bool stick_active = inputs.stick_x < -STICK_DEADZONE || inputs.stick_x > STICK_DEADZONE ||
+                        inputs.stick_y < -STICK_DEADZONE || inputs.stick_y > STICK_DEADZONE;
+    int stick_x = stick_active ? inputs.stick_x : 0;
+    int stick_y = stick_active ? inputs.stick_y : 0;
     /* Buttons occupy bits 0..13. Keep bit 31 clear so the packed word remains
      * non-negative across the experimental O64/O32 Kotlin ABI boundary. */
     mask |= (uint32_t)(uint8_t)stick_x << 14;
@@ -1716,9 +1738,19 @@ int main(void) {
     if (!render_commands || !audio_commands) return 1;
 
     int frame = 0;
+#ifdef KENGINE_N64_UPDATE_HZ
+    uint32_t next_update = TICKS_READ();
+#endif
 
     while (1) {
         surface_t* disp = display_get();
+#ifdef KENGINE_N64_UPDATE_HZ
+#if defined(KENGINE_N64_USE_GL) && defined(KENGINE_N64_SOUND_ASSETS)
+        int updates = kengine_updates_due(&next_update, kengine_fill_audio);
+#else
+        int updates = kengine_updates_due(&next_update, NULL);
+#endif
+#endif
         uint32_t work_start = TICKS_READ();
         KengineFrameTiming timing;
         memset(&timing, 0, sizeof(timing));
@@ -1730,6 +1762,17 @@ int main(void) {
         int input_mask = translate_input(inputs, held, pressed);
 
         uint32_t phase_start = TICKS_READ();
+#ifdef KENGINE_N64_UPDATE_HZ
+        // Reuse the poll for catch-up ticks. Draw only on the final step.
+        for (int i = 1; i < updates; ++i) {
+            kengine_n64_kotlin_kengineN64RuntimeUpdate(frame, input_mask);
+            kengine_n64_kotlin_kengineN64RuntimeAudio(frame);
+#ifdef KENGINE_N64_SOUND_ASSETS
+            int count = kengine_n64_kotlin_kengineN64RuntimeCopyAudioCommands(KENGINE_AUDIO_MAX_COMMANDS);
+            if (count > 0) execute_audio_commands(audio_commands, count);
+#endif
+        }
+#endif
         int step_count = kotlin_runtime_step(frame, input_mask);
         int render_count = 0;
         int render_dropped = 0;
@@ -1856,6 +1899,9 @@ int main(void) {
         if (audio_count > 0) {
             execute_audio_commands(audio_commands, audio_count);
         }
+#ifdef KENGINE_N64_USE_GL
+        kengine_fill_audio();
+#endif
 #endif
         frame++;
     }
