@@ -2,21 +2,31 @@ package com.kengine.sound.synth
 
 import com.kengine.log.Logging
 import kotlinx.cinterop.CPointer
+import kotlinx.cinterop.COpaquePointer
 import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.cinterop.Pinned
+import kotlinx.cinterop.StableRef
+import kotlinx.cinterop.addressOf
+import kotlinx.cinterop.asStableRef
 import kotlinx.cinterop.cValue
-import kotlinx.cinterop.toCValues
+import kotlinx.cinterop.pin
+import kotlinx.cinterop.staticCFunction
+import kotlinx.cinterop.toKString
 import platform.posix.pow
 import sdl3.SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK
 import sdl3.SDL_AUDIO_F32
 import sdl3.SDL_AudioSpec
 import sdl3.SDL_ClearAudioStream
 import sdl3.SDL_DestroyAudioStream
-import sdl3.SDL_GetAudioStreamAvailable
 import sdl3.SDL_GetError
+import sdl3.SDL_INIT_AUDIO
+import sdl3.SDL_InitSubSystem
+import sdl3.SDL_LockAudioStream
 import sdl3.SDL_OpenAudioDeviceStream
 import sdl3.SDL_PauseAudioStreamDevice
 import sdl3.SDL_PutAudioStreamData
 import sdl3.SDL_ResumeAudioStreamDevice
+import sdl3.SDL_UnlockAudioStream
 
 @OptIn(ExperimentalForeignApi::class)
 class Osc3x(
@@ -50,28 +60,117 @@ class Osc3x(
         get
 
     private val buffer = FloatArray(bufferSize)
+    private val pinnedBuffer: Pinned<FloatArray> = buffer.pin()
+    private val callbackRef: StableRef<Osc3x>
     private val stream: CPointer<cnames.structs.SDL_AudioStream>
+    private var isCleanedUp = false
 
     init {
+        check(SDL_InitSubSystem(SDL_INIT_AUDIO)) {
+            "Failed to initialize SDL audio: ${SDL_GetError()?.toKString()}"
+        }
+
         val srcSpec = cValue<SDL_AudioSpec> {
             freq = sampleRate
             format = SDL_AUDIO_F32
             channels = 1
         }
 
+        callbackRef = StableRef.create(this)
         stream = SDL_OpenAudioDeviceStream(
             SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK,
             srcSpec,
-            null,
-            null
-        ) ?: error("Failed to open audio stream: ${SDL_GetError()}")
+            AUDIO_CALLBACK,
+            callbackRef.asCPointer()
+        ) ?: run {
+            callbackRef.dispose()
+            pinnedBuffer.unpin()
+            error("Failed to open audio stream: ${SDL_GetError()?.toKString()}")
+        }
 
         SDL_ResumeAudioStreamDevice(stream)
     }
 
+    private companion object {
+        val AUDIO_CALLBACK = staticCFunction {
+                userdata: COpaquePointer?,
+                stream: CPointer<cnames.structs.SDL_AudioStream>?,
+                additionalAmount: Int,
+                _: Int ->
+            if (userdata != null && stream != null && additionalAmount > 0) {
+                userdata.asStableRef<Osc3x>().get().supplyAudio(stream, additionalAmount)
+            }
+        }
+    }
+
+    /**
+     * SDL invokes this from its audio thread whenever the device needs more
+     * source data. Audio production therefore runs at the device cadence and
+     * never depends on the render/update frame rate.
+     */
+    private fun supplyAudio(
+        audioStream: CPointer<cnames.structs.SDL_AudioStream>,
+        additionalAmount: Int
+    ) {
+        val bytesPerSample = Float.SIZE_BYTES
+        var samplesRemaining = (additionalAmount + bytesPerSample - 1) / bytesPerSample
+
+        var activeOscillators = 0
+        for (index in configs.indices) {
+            if (configs[index].enabled) activeOscillators++
+        }
+
+        while (samplesRemaining > 0) {
+            val sampleCount = minOf(samplesRemaining, buffer.size)
+            for (sampleIndex in 0 until sampleCount) {
+                var sample = 0.0
+
+                for (index in oscillators.indices) {
+                    val config = configs[index]
+                    if (!config.enabled) continue
+
+                    if (!config.isTriggered) {
+                        oscillators[index].trigger()
+                        config.isTriggered = true
+                    }
+                    sample += oscillators[index].nextSample() * config.volume
+                }
+
+                buffer[sampleIndex] = if (activeOscillators > 0) {
+                    (sample * masterVolume / activeOscillators).toFloat()
+                } else {
+                    0.0f
+                }
+            }
+
+            if (!SDL_PutAudioStreamData(
+                    audioStream,
+                    pinnedBuffer.addressOf(0),
+                    sampleCount * bytesPerSample
+                )
+            ) {
+                return
+            }
+            samplesRemaining -= sampleCount
+        }
+    }
+
+    private inline fun withAudioStreamLock(block: () -> Unit) {
+        check(SDL_LockAudioStream(stream)) {
+            "Failed to lock audio stream: ${SDL_GetError()?.toKString()}"
+        }
+        try {
+            block()
+        } finally {
+            SDL_UnlockAudioStream(stream)
+        }
+    }
+
     // master volume control
     fun setMasterVolume(volume: Double) {
-        masterVolume = volume.coerceIn(0.0, 1.0)
+        withAudioStreamLock {
+            masterVolume = volume.coerceIn(0.0, 1.0)
+        }
     }
 
     fun setConfig(
@@ -104,55 +203,65 @@ class Osc3x(
     ) {
         if (oscillator !in configs.indices) return // ignore invalid oscillator index
 
-        val config = configs[oscillator]
-        val osc = oscillators[oscillator]
+        withAudioStreamLock {
+            val config = configs[oscillator]
+            val osc = oscillators[oscillator]
 
-        // merge the provided parameters with the current configuration
-        enabled?.let { config.enabled = it }
-        frequency?.let { config.frequency = it }
-        waveform?.let { config.waveform = it }
-        detune?.let { config.detune = it }
-        volume?.let {
-            config.volume = it.coerceIn(0.0, 1.0)
-            config.enabled = config.volume > 0.0
+            enabled?.let {
+                if (it && !config.enabled) config.isTriggered = false
+                config.enabled = it
+            }
+            frequency?.let { config.frequency = it.coerceIn(20.0, 20000.0) }
+            waveform?.let { config.waveform = it }
+            detune?.let { config.detune = it }
+            volume?.let { config.volume = it.coerceIn(0.0, 1.0) }
+
+            val detunedFrequency = config.frequency * pow(2.0, config.detune / 1200.0)
+            osc.setFrequency(detunedFrequency)
+            osc.setWaveform(config.waveform)
         }
-
-        // calculate frequency with detune (in cents)
-        val detunedFrequency = config.frequency * pow(2.0, config.detune / 1200.0)
-
-        // apply the updates to the oscillator
-        osc.setFrequency(detunedFrequency)
-        osc.setWaveform(config.waveform)
     }
 
     // Individual setter functions for each parameter
     fun setEnabled(index: Int, enabled: Boolean) {
         if (index !in configs.indices) return
-        configs[index].enabled = enabled
+        withAudioStreamLock {
+            val config = configs[index]
+            if (enabled && !config.enabled) config.isTriggered = false
+            config.enabled = enabled
+        }
     }
 
     fun setFrequency(index: Int, frequency: Double) {
         if (index !in configs.indices) return
-        val config = configs[index]
-        config.frequency = frequency.coerceIn(20.0, 20000.0)
-        updateOscillator(index)
+        withAudioStreamLock {
+            val config = configs[index]
+            config.frequency = frequency.coerceIn(20.0, 20000.0)
+            updateOscillator(index)
+        }
     }
 
     fun setWaveform(index: Int, waveform: Oscillator.Waveform) {
         if (index !in configs.indices) return
-        configs[index].waveform = waveform
-        oscillators[index].setWaveform(waveform)
+        withAudioStreamLock {
+            configs[index].waveform = waveform
+            oscillators[index].setWaveform(waveform)
+        }
     }
 
     fun setDetune(index: Int, detune: Double) {
         if (index !in configs.indices) return
-        configs[index].detune = detune
-        updateOscillator(index)
+        withAudioStreamLock {
+            configs[index].detune = detune
+            updateOscillator(index)
+        }
     }
 
     fun setVolume(index: Int, volume: Double) {
         if (index !in configs.indices) return
-        configs[index].volume = volume.coerceIn(0.0, 1.0)
+        withAudioStreamLock {
+            configs[index].volume = volume.coerceIn(0.0, 1.0)
+        }
     }
 
     // Update oscillator frequency with detune
@@ -162,37 +271,20 @@ class Osc3x(
         oscillators[index].setFrequency(detunedFrequency)
     }
 
-    fun getConfig(oscillator: Int): OscillatorConfig = configs[oscillator]
-
-    // update the audio stream
-    fun update() {
-        if (SDL_GetAudioStreamAvailable(stream) < bufferSize * Float.SIZE_BYTES) {
-            for (i in buffer.indices) {
-                var sample = 0.0
-
-                // Mix enabled oscillators
-                for (index in oscillators.indices) {
-                    if (configs[index].enabled) {
-                        if (!configs[index].isTriggered) {
-                            oscillators[index].trigger()
-                            configs[index].isTriggered = true
-                        }
-                        val adsrValue = configs[index].adsr.getValue()
-                        sample += oscillators[index].nextSample() * configs[index].volume * adsrValue
-                    } else {
-                        oscillators[index].release()
-                        configs[index].isTriggered = false // Reset for next trigger
-                    }
-                }
-
-                val activeOscillators = configs.count { it.enabled }
-                buffer[i] = if (activeOscillators > 0) (sample * masterVolume).toFloat() / activeOscillators else 0.0f
-            }
-
-            if (!SDL_PutAudioStreamData(stream, buffer.toCValues(), buffer.size * Float.SIZE_BYTES)) {
-                error("Failed to put audio data: ${SDL_GetError()}")
-            }
+    fun getConfig(oscillator: Int): OscillatorConfig {
+        var snapshot: OscillatorConfig? = null
+        withAudioStreamLock {
+            snapshot = configs[oscillator].copy()
         }
+        return snapshot!!
+    }
+
+    /**
+     * Kept for source compatibility. Audio is supplied by SDL's audio thread,
+     * so callers no longer need to pump samples from their update loop.
+     */
+    fun update() {
+        // No-op. See documentation above.
     }
 
     fun getOscillatorControl(index: Int): OscillatorControl {
@@ -201,40 +293,64 @@ class Osc3x(
 
     fun withOscillator(index: Int, block: Oscillator.() -> Unit) {
         if (index in oscillators.indices) {
-            oscillators[index].block()
+            withAudioStreamLock {
+                oscillators[index].block()
+            }
         }
     }
 
     fun triggerNote(index: Int) {
         if (index !in configs.indices) return
-        configs[index].isTriggered = false  // This will cause the next update to trigger
+        withAudioStreamLock {
+            oscillators[index].trigger()
+            configs[index].isTriggered = true
+        }
     }
 
     fun releaseNote(index: Int) {
         if (index !in configs.indices) return
-        oscillators[index].release()
-        configs[index].isTriggered = false
+        withAudioStreamLock {
+            oscillators[index].release()
+            // Keep this true so the callback does not immediately retrigger it.
+            configs[index].isTriggered = true
+        }
     }
 
     fun randomize() {
-        configs.forEachIndexed { index, config ->
-            config.enabled = (0..1).random() == 1
-            config.frequency = (20..20000).random().toDouble()
-            config.detune = (-50..50).random().toDouble()
-            config.volume = (0..100).random() / 100.0
-            config.waveform = Oscillator.Waveform.entries.toTypedArray().random()
+        withAudioStreamLock {
+            configs.forEachIndexed { index, config ->
+                config.enabled = (0..1).random() == 1
+                config.frequency = (20..20000).random().toDouble()
+                config.detune = (-50..50).random().toDouble()
+                config.volume = (0..100).random() / 100.0
+                config.waveform = Oscillator.Waveform.entries.toTypedArray().random()
+                config.isTriggered = false
 
-            updateOscillator(index)
+                updateOscillator(index)
+                oscillators[index].setWaveform(config.waveform)
+            }
         }
     }
 
     fun countEnabled(): Int {
-        return configs.filter { it.enabled }.size
+        var count = 0
+        withAudioStreamLock {
+            for (config in configs) {
+                if (config.enabled) count++
+            }
+        }
+        return count
     }
 
     // Pause, resume, clear, and cleanup methods
     fun pause() = SDL_PauseAudioStreamDevice(stream)
     fun resume() = SDL_ResumeAudioStreamDevice(stream)
     fun clear() = SDL_ClearAudioStream(stream)
-    fun cleanup() = SDL_DestroyAudioStream(stream)
+    fun cleanup() {
+        if (isCleanedUp) return
+        isCleanedUp = true
+        SDL_DestroyAudioStream(stream)
+        callbackRef.dispose()
+        pinnedBuffer.unpin()
+    }
 }

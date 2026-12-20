@@ -26,6 +26,7 @@ import sdl3.SDL_RenderClear
 import sdl3.SDL_RenderPresent
 import sdl3.SDL_SetRenderDrawBlendMode
 import sdl3.SDL_SetRenderDrawColor
+import sdl3.SDL_SetWindowFullscreen
 import sdl3.SDL_WINDOW_RESIZABLE
 
 @OptIn(ExperimentalForeignApi::class)
@@ -117,6 +118,12 @@ class SDLContext private constructor(
 
     fun flipScreen() {
         SDL_RenderPresent(renderer)
+    }
+
+    fun setFullscreen(enabled: Boolean) {
+        check(SDL_SetWindowFullscreen(window, enabled)) {
+            "Error changing fullscreen mode: ${SDL_GetError()?.toKString()}"
+        }
     }
 
     override fun cleanup() {
