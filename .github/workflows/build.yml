@@ -8,7 +8,7 @@ on:
 
 jobs:
   build-macos:
-    runs-on: macos-14  # Apple Silicon (M1) runner
+    runs-on: macos-15  # Apple Silicon runner
     timeout-minutes: 30
 
     steps:
@@ -25,6 +25,9 @@ jobs:
 
       - name: Install Homebrew dependencies
         run: brew install sdl3 sdl3_image sdl3_ttf sdl3_mixer sdl3_net chipmunk cmake pkg-config
+
+      - name: Test N64 runtime argument packing
+        run: sh kengine-n64/test-runtime-stubs.sh
 
       - name: Verify SDL3 libraries
         run: |
@@ -139,6 +142,9 @@ jobs:
       - name: Refresh linker cache
         run: sudo ldconfig
 
+      - name: Test N64 runtime argument packing
+        run: sh kengine-n64/test-runtime-stubs.sh
+
       - name: Verify SDL3 libraries
         run: |
           echo "=== SDL3 libs ==="
@@ -229,7 +235,6 @@ jobs:
             mingw-w64-x86_64-libpng
             mingw-w64-x86_64-libwebp
             mingw-w64-x86_64-libtiff
-            mingw-w64-x86_64-chipmunk
             mingw-w64-x86_64-make
 
       - name: Checkout
@@ -242,6 +247,27 @@ jobs:
         with:
           java-version: '17'
           distribution: 'temurin'
+
+      - name: Build Chipmunk for MINGW64
+        run: |
+          # MSYS2 no longer publishes Chipmunk for MINGW64. Keep this build
+          # on the CRT used by Kotlin/Native and compile the same 7.0.3 release.
+          chipmunk_archive="$RUNNER_TEMP/chipmunk-7.0.3.tar.gz"
+          curl --fail --location --retry 3 \
+            https://github.com/slembcke/Chipmunk2D/archive/Chipmunk-7.0.3.tar.gz \
+            --output "$chipmunk_archive"
+          echo "1e6f093812d6130e45bdf4cb80280cb3c93d1e1833d8cf989d554d7963b7899a  $chipmunk_archive" | sha256sum --check
+          tar -xzf "$chipmunk_archive" -C "$RUNNER_TEMP"
+          cmake -S "$RUNNER_TEMP/Chipmunk2D-Chipmunk-7.0.3" \
+            -B "$RUNNER_TEMP/chipmunk-build" -G "MinGW Makefiles" \
+            -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/mingw64 \
+            -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
+            -DBUILD_DEMOS=OFF -DBUILD_SHARED=ON -DINSTALL_STATIC=ON
+          cmake --build "$RUNNER_TEMP/chipmunk-build" --parallel 2
+          cmake --install "$RUNNER_TEMP/chipmunk-build"
+
+      - name: Test N64 runtime argument packing
+        run: sh kengine-n64/test-runtime-stubs.sh
 
       - name: Cache SDL3 source builds
         uses: actions/cache@v4
