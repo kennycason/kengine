@@ -10,8 +10,8 @@ repositories {
 
 dependencies {
     implementation(gradleApi())
-    compileOnly("org.jetbrains.kotlin:kotlin-gradle-plugin:2.1.10")
-    compileOnly("org.jetbrains.kotlin:kotlin-gradle-plugin-api:2.1.10")
+    compileOnly("org.jetbrains.kotlin:kotlin-gradle-plugin:2.5.0")
+    compileOnly("org.jetbrains.kotlin:kotlin-gradle-plugin-api:2.5.0")
 }
 
 gradlePlugin {

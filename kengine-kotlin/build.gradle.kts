@@ -23,7 +23,7 @@ fun localProperty(name: String): String? {
 }
 
 fun defaultCheckoutDir(): File {
-    return rootProject.layout.projectDirectory.asFile.parentFile.resolve("kengine-kotlin-nintendo-switch")
+    return rootProject.layout.projectDirectory.asFile.parentFile.resolve("kengine-kotlin")
 }
 
 tasks.register("kotlinForkInfo") {
@@ -61,7 +61,7 @@ tasks.register<Exec>("buildKotlinNativeDist") {
 }
 
 fun defaultN64CheckoutDir(): File {
-    return rootProject.layout.projectDirectory.asFile.parentFile.resolve("kengine-kotlin-n64")
+    return rootProject.layout.projectDirectory.asFile.parentFile.resolve("kengine-kotlin")
 }
 
 tasks.register("kotlinN64ForkInfo") {
@@ -69,7 +69,8 @@ tasks.register("kotlinN64ForkInfo") {
     description = "Prints the local Kotlin compiler fork configuration for kengine-n64."
 
     doLast {
-        val n64Repo = localProperty("kengine.n64.kotlinRepo")?.let(::file) ?: defaultN64CheckoutDir()
+        val n64Repo = (localProperty("kengine.n64.kotlinRepo") ?: localProperty("kengine.kotlin.repo"))?.let(::file)
+            ?: defaultN64CheckoutDir()
         val n64NativeHome = localProperty("kengine.n64.kotlinNativeHome")?.let(::file)
             ?: n64Repo.resolve("kotlin-native/dist")
         val n64KotlincNative = n64NativeHome.resolve("bin/kotlinc-native")

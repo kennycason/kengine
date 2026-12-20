@@ -4,12 +4,13 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
-DEFAULT_CHECKOUT_DIR="$(cd "$REPO_ROOT/.." && pwd)/kengine-kotlin-nintendo-switch"
+DEFAULT_CHECKOUT_DIR="$(cd "$REPO_ROOT/.." && pwd)/kengine-kotlin"
 CHECKOUT_DIR="${KENGINE_KOTLIN_REPO:-}"
 TASK=":kotlin-native:distCompiler"
-GRADLE_ARGS=("--no-configuration-cache" "--dependency-verification=off" "-Pkotlin.native.enabled=true")
+GRADLE_ARGS=("--no-configuration-cache" "--dependency-verification=off" "-Pkotlin.native.enabled=true" "-Pkotlin.native.internalServer.wholeXcode=false")
 UPDATE_LOCAL_PROPERTIES=1
 REFRESH_SWITCH_RUNTIME=1
+REFRESH_N64_RUNTIME=1
 CUSTOM_TASK=0
 
 log() {
@@ -28,10 +29,12 @@ Usage: build-kotlin-native-dist.sh [options]
 Builds a Kotlin/Native compiler distribution from the local Kotlin source fork.
 
 Options:
-  --checkout-dir PATH      Kotlin source checkout. Defaults to local.properties or ../kengine-kotlin-nintendo-switch.
+  --checkout-dir PATH      Kotlin source checkout. Defaults to local.properties or ../kengine-kotlin.
   --task TASK              Gradle task to run. Defaults to :kotlin-native:distCompiler.
   --refresh-switch-runtime Refresh switch_arm64 runtime bitcode into the local Kotlin/Native dist. Enabled by default.
   --no-switch-runtime      Skip the switch_arm64 runtime refresh.
+  --refresh-n64-runtime    Refresh n64_mips32 runtime bitcode. Enabled by default.
+  --no-n64-runtime         Skip the n64_mips32 runtime refresh.
   --no-local-properties    Do not update kengine-kotlin/local.properties after a successful build.
   --help                   Show this help.
 EOF
@@ -164,6 +167,7 @@ while [ "$#" -gt 0 ]; do
             [ "$#" -ge 2 ] || fail "--task requires a Gradle task."
             TASK="$2"
             REFRESH_SWITCH_RUNTIME=0
+            REFRESH_N64_RUNTIME=0
             CUSTOM_TASK=1
             shift
             ;;
@@ -172,6 +176,12 @@ while [ "$#" -gt 0 ]; do
             ;;
         --no-switch-runtime)
             REFRESH_SWITCH_RUNTIME=0
+            ;;
+        --refresh-n64-runtime)
+            REFRESH_N64_RUNTIME=1
+            ;;
+        --no-n64-runtime)
+            REFRESH_N64_RUNTIME=0
             ;;
         --no-local-properties)
             UPDATE_LOCAL_PROPERTIES=0
@@ -206,6 +216,11 @@ if [ "$REFRESH_SWITCH_RUNTIME" -eq 1 ]; then
 else
     log "Switch runtime refresh: disabled"
 fi
+if [ "$REFRESH_N64_RUNTIME" -eq 1 ]; then
+    log "N64 runtime refresh: enabled"
+else
+    log "N64 runtime refresh: disabled"
+fi
 log "Gradle args: ${GRADLE_ARGS[*]}"
 
 JAVA_HOME="$(resolve_java_home)"
@@ -218,7 +233,7 @@ cd "$CHECKOUT_DIR"
 
 if ! is_native_utils_jar_task; then
     log "Preparing local Kotlin/Native utils jar for native-build-tools."
-    ./gradlew "${GRADLE_ARGS[@]}" :native:kotlin-native-utils:jar
+    ./gradlew "${GRADLE_ARGS[@]}" -Pkotlin.native.enabled=false :native:kotlin-native-utils:jar
     prepare_bootstrap_native_utils_override
 fi
 
@@ -228,11 +243,15 @@ if [ "$REFRESH_SWITCH_RUNTIME" -eq 1 ] && ! is_native_utils_jar_task; then
     ./gradlew "${GRADLE_ARGS[@]}" :kotlin-native:switch_arm64CrossDistRuntime
 fi
 
+if [ "$REFRESH_N64_RUNTIME" -eq 1 ] && ! is_native_utils_jar_task; then
+    ./gradlew "${GRADLE_ARGS[@]}" :kotlin-native:n64_mips32CrossDistRuntime
+fi
+
 if is_native_utils_jar_task; then
     prepare_bootstrap_native_utils_override
 fi
 
-if [ "$CUSTOM_TASK" -eq 1 ] && [ "$REFRESH_SWITCH_RUNTIME" -eq 0 ] && ! is_dist_output_task; then
+if [ "$CUSTOM_TASK" -eq 1 ] && [ "$REFRESH_SWITCH_RUNTIME" -eq 0 ] && [ "$REFRESH_N64_RUNTIME" -eq 0 ] && ! is_dist_output_task; then
     log "Skipped Kotlin/Native dist output check for custom task: $TASK"
     exit 0
 fi
@@ -242,33 +261,55 @@ KOTLINC_NATIVE="$NATIVE_HOME/bin/kotlinc-native"
 
 [ -x "$KOTLINC_NATIVE" ] || fail "Build completed, but kotlinc-native was not found at $KOTLINC_NATIVE"
 
+VERSION="$(awk -F '"' '/^kotlin[[:space:]]*=/ { print $2; exit }' "$REPO_ROOT/gradle/libs.versions.toml")"
+[ -n "$VERSION" ] || fail "Could not read Kengine's Kotlin version"
+COMPILER_VERSION="$("$KOTLINC_NATIVE" -version 2>&1 | awk '$1 == "Kotlin/Native:" { print $2; exit }')"
+case "$COMPILER_VERSION" in
+    "$VERSION"|"$VERSION"-*) ;;
+    *) fail "Built compiler version '$COMPILER_VERSION' does not match Kengine's Kotlin $VERSION" ;;
+esac
+log "Verified Kotlin/Native compiler version: $COMPILER_VERSION"
+
+AVAILABLE_TARGETS="$("$KOTLINC_NATIVE" -list-targets)"
+if [ "$REFRESH_SWITCH_RUNTIME" -eq 1 ]; then
+    printf '%s\n' "$AVAILABLE_TARGETS" | awk '{ print $1 }' | grep -qx 'switch_arm64' ||
+        fail "Built compiler does not list switch_arm64"
+fi
+if [ "$REFRESH_N64_RUNTIME" -eq 1 ]; then
+    printf '%s\n' "$AVAILABLE_TARGETS" | awk '{ print $1 }' | grep -qx 'n64_mips32' ||
+        fail "Built compiler does not list n64_mips32"
+fi
+
 if [ "$UPDATE_LOCAL_PROPERTIES" -eq 1 ]; then
     BRANCH="$(git -C "$CHECKOUT_DIR" branch --show-current || true)"
-    VERSION="$(awk -F '"' '/^kotlin[[:space:]]*=/ { print $2; exit }' "$REPO_ROOT/gradle/libs.versions.toml")"
-    SWITCH_TARGET_AVAILABLE=0
-
-    if "$KOTLINC_NATIVE" -list-targets 2>/dev/null | awk '{ print $1 }' | grep -qx 'switch_arm64'; then
-        SWITCH_TARGET_AVAILABLE=1
-    fi
+    PROPERTIES_TMP="$(mktemp "$SCRIPT_DIR/local.properties.XXXXXX")"
 
     {
+        if [ -f "$SCRIPT_DIR/local.properties" ]; then
+            awk '!/^kengine\.(kotlin\.(repo|version|branch)|switch\.(kotlinNativeHome|kotlinTarget)|n64\.(kotlinRepo|kotlinNativeHome|kotlinTarget))=/' "$SCRIPT_DIR/local.properties"
+        fi
         printf '# Generated by build-kotlin-native-dist.sh. Machine-local; ignored by Git.\n'
         printf 'kengine.kotlin.repo=%s\n' "$CHECKOUT_DIR"
         printf 'kengine.kotlin.version=%s\n' "$VERSION"
         printf 'kengine.kotlin.branch=%s\n' "$BRANCH"
         printf 'kengine.switch.kotlinNativeHome=%s\n' "$NATIVE_HOME"
-        if [ "$SWITCH_TARGET_AVAILABLE" -eq 1 ]; then
+        if printf '%s\n' "$AVAILABLE_TARGETS" | awk '{ print $1 }' | grep -qx 'switch_arm64'; then
             printf 'kengine.switch.kotlinTarget=switch_arm64\n'
         else
             printf '# Use this after the compiler fork knows about the target:\n'
             printf '# kengine.switch.kotlinTarget=switch_arm64\n'
         fi
-    } > "$SCRIPT_DIR/local.properties"
+        printf 'kengine.n64.kotlinRepo=%s\n' "$CHECKOUT_DIR"
+        printf 'kengine.n64.kotlinNativeHome=%s\n' "$NATIVE_HOME"
+        if printf '%s\n' "$AVAILABLE_TARGETS" | awk '{ print $1 }' | grep -qx 'n64_mips32'; then
+            printf 'kengine.n64.kotlinTarget=n64_mips32\n'
+        else
+            printf '# kengine.n64.kotlinTarget=n64_mips32\n'
+        fi
+    } > "$PROPERTIES_TMP"
+    mv "$PROPERTIES_TMP" "$SCRIPT_DIR/local.properties"
 
     log "Updated $SCRIPT_DIR/local.properties"
-    if [ "$SWITCH_TARGET_AVAILABLE" -eq 1 ]; then
-        log "Switch Kotlin/Native target available: switch_arm64"
-    fi
 fi
 
 log "Kotlin/Native compiler ready: $KOTLINC_NATIVE"
