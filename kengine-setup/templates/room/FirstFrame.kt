@@ -5,6 +5,8 @@ import com.kengine.input.InputButton
 import com.kengine.input.InputState
 import com.kengine.math.IntRect
 import com.kengine.render.RenderContext
+import com.kengine.three.CharacterAnimation3D
+import com.kengine.three.CharacterAnimation3D.Motion
 import com.kengine.three.CharacterMotor3D
 import com.kengine.three.HeightField3D
 import com.kengine.three.MovingPlatform3D
@@ -22,6 +24,12 @@ object Room : HeightField3D {
     const val SOUTH_POST = 7
     const val LIFT = 8
     const val LIFT_RIM = 9
+    const val STEP_LEFT = 10
+    const val STEP_RIGHT = 11
+    const val JUMP = 12
+    const val FALL = 13
+    const val LAND = 14
+    const val BLINK = 15
     const val LIFT_HALF_WIDTH = 52
     const val LIFT_HALF_DEPTH = 42
     const val LIFT_X = 150
@@ -54,6 +62,7 @@ class FirstFrame : PortableGame {
         bounds = IntRect(-Room.HALF, -Room.HALF, Room.HALF * 2, Room.HALF * 2),
         walls = arrayOf(Room.column(-1), Room.column(1)), ground = Room
     )
+    private val animation = CharacterAnimation3D(runSpeed = 4, stepLength = 40)
     private val camera = PortableThirdPersonCamera(distance = 335, height = 260, pitch = -78)
     private val lift = MovingPlatform3D(Room.LIFT_HALF_WIDTH, Room.LIFT_HALF_DEPTH)
     private val platforms = arrayOf(lift)
@@ -63,6 +72,18 @@ class FirstFrame : PortableGame {
     val z get() = body.z
     val riding get() = body.support === lift
     val yaw get() = camera.yaw
+    val playerMesh get() = when (animation.motion) {
+        Motion.IDLE -> if (animation.ticks % 128 >= 122) Room.BLINK else Room.PLAYER
+        Motion.WALK, Motion.RUN -> when (animation.stride) {
+            -1 -> Room.STEP_LEFT
+            1 -> Room.STEP_RIGHT
+            else -> Room.PLAYER
+        }
+        Motion.RISE -> Room.JUMP
+        Motion.FALL -> Room.FALL
+        Motion.LAND -> Room.LAND
+    }
+
     var room = Room.TIDE
         private set
     var collected = false
@@ -105,6 +126,7 @@ class FirstFrame : PortableGame {
         }
         val jump = pressed and InputState.bitFor(InputButton.A) != 0
         body.step(dx, dz, jump, if (room == Room.TIDE) platforms else null)
+        animation.update(body)
         val ground = Room.floor(z)
         camera.follow(x, ground, z)
         val limit = Room.HALF - Room.RADIUS
@@ -125,6 +147,7 @@ class FirstFrame : PortableGame {
     private fun enter(id: Int, arrivalZ: Int) {
         room = id
         body.reset(0, arrivalZ)
+        animation.reset()
         camera.yaw = 512
         camera.snap(x, y, z)
         phase = Room.TRAVEL
@@ -160,7 +183,7 @@ class FirstFrame : PortableGame {
         render.clear(if (room == Room.TIDE) 0xff583022.toInt() else 0xff492845.toInt())
         if (render.supportsWorld3D) {
             render.drawWorld3D(room, camera.x, camera.y, camera.z, yaw, camera.pitch, 350)
-            render.drawMesh3D(Room.PLAYER, x, y, z)
+            render.drawMesh3D(playerMesh, x, y, z, animation.yaw)
             if (room == Room.TIDE) {
                 // Keep the rim visible while walking underneath the deck.
                 val obscured = camera.obstructed(
@@ -237,8 +260,21 @@ class FirstFrame : PortableGame {
         val top = py - (y - Room.floor(z)) / 4
         render.drawLine(px, top, px + camera.worldX(0, 14), top + camera.worldZ(0, 14), -1)
         render.fillRect(px - 6, py - 4, 12, 10, ink)
-        render.fillRect(px - 5, top - 6, 10, 10, 0xffccff94.toInt())
-        render.fillRect(px - 3, top - 3, 6, 3, ink)
+        val pose = playerMesh
+        val crouch = if (pose == Room.LAND) 3 else 0
+        val arm = when (pose) {
+            Room.JUMP -> -8
+            Room.FALL -> -4
+            else -> 0
+        }
+        val mint = 0xffccff94.toInt()
+        for (side in -1..1 step 2) {
+            val step = side * animation.stride
+            render.fillRect(px + side * 3 - 1, top + 3 + step, 3, 3, 0xffb89177.toInt())
+            render.fillRect(px + side * 6 - 1, top + arm - step, 2, 3, gold)
+        }
+        render.fillRect(px - 5, top - 6 + crouch, 10, 10 - crouch, mint)
+        render.fillRect(px - 3, top - 3 + crouch, 6, if (pose == Room.BLINK) 1 else 3, ink)
     }
 
     override fun cleanup() {}

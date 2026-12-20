@@ -205,8 +205,8 @@ the O32 Kotlin call could add a counter period (about 91,626 ms) to `K`.
 ### Streamed room test
 
 The [room starter](../kengine-setup/templates/room/BakeRoom.kt) stores Tide
-and Ember as 3,056 and 2,656 bytes in DragonFS. The scene uses seven resident
-mesh IDs for the character, crystal, obstacles, lift and rim. The geometry
+and Ember as 3,056 and 2,656 bytes in DragonFS. The animated scene uses 13
+resident mesh IDs for seven robot poses and six props. The geometry
 buffer is 3,056 bytes for both the playable game and the 20-ID replay. Each
 additional room needs a 12-byte directory entry in the executable. The
 pack is uncompressed and uses 16-byte alignment.
@@ -256,6 +256,18 @@ used out of 7,293 KiB and zero drops. The respective load counts were 2, 9,
 15, 21 and 33. The last sample showed the rider turning on the lift in lap
 11 with no failed checkpoint. These readings cover the scripted emulator
 route at KiB resolution. Physical hardware remains untested.
+
+### Baked character animation
+
+The playable Sky Gate ROM grew from 480 to 496 KiB with seven robot poses.
+The two-room pack stayed at 5,712 bytes. Each pose has 132 triangles.
+The game draws one pose at a time and leaves three resident mesh slots free.
+
+The automated pose checks passed ten laps on JVM and Apple Silicon. In a
+separate ares v148 run, the animated replay showed 2,761 KiB used at frame
+217. After the first blink, frames 559, 790, 1,709 and 1,856 each showed
+2,785 KiB out of 7,266 KiB, with zero drops. The last sample was on the
+fourth lap with ten room reads. These samples cover the replay build.
 
 ### Profiling the platformer
 

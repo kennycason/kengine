@@ -208,6 +208,8 @@ private fun Project.readme() = buildString {
             appendLine("Edit `src/jvmMain/kotlin/BakeRoom.kt` for the geometry. The script runs")
             appendLine("`./gradlew bakeRoom` to rebuild the mesh header and `rooms.bin` before compiling the ROM.")
             appendLine("Use `world.room(id)` for streamed scenery and `world.mesh(id)` for shared props.")
+            appendLine("The robot uses seven baked poses. Edit `robot` in the baker and `playerMesh` in")
+            appendLine("`MainGame.kt` to change them. The starter uses 13 of 16 resident mesh slots.")
             appendLine("The camera hides obstructing columns and south posts while their bases stay visible.")
         } else {
             appendLine("Use the D-pad to move.")

@@ -39,6 +39,15 @@ class FirstFrameTest {
             assertEquals(world.room, n64.render.commandField(1, RenderCommandBuffer.FIELD_COLOR2))
             assertEquals(RenderCommandType.DRAW_MESH_3D, n64.render.commandField(2, 0))
             assertEquals(world.y, n64.render.commandField(2, RenderCommandBuffer.FIELD_Y))
+            assertEquals(map.playerMesh, world.playerMesh)
+            assertEquals(world.playerMesh, n64.render.commandField(2, RenderCommandBuffer.FIELD_COLOR))
+            when (tick) {
+                3 -> assertEquals(Room.STEP_LEFT, world.playerMesh)
+                11 -> assertEquals(Room.STEP_RIGHT, world.playerMesh)
+                14 -> assertEquals(Room.JUMP, world.playerMesh)
+                28 -> assertEquals(Room.FALL, world.playerMesh)
+                92, 284, 399 -> assertEquals(Room.PLAYER, world.playerMesh)
+            }
             val caption = n64.render.commandText(n64.render.commandCount - 1)
             assertEquals(caption, mac.render.commandText(mac.render.commandCount - 1))
             assertEquals(2, n64.render.commandField(n64.render.commandCount - 1, RenderCommandBuffer.FIELD_WIDTH))
@@ -135,6 +144,15 @@ class FirstFrameTest {
             assertEquals(map.y, game.y)
             assertEquals(map.z, game.z)
             assertEquals(map.riding, game.riding)
+            assertEquals(map.playerMesh, game.playerMesh)
+            assertEquals(game.playerMesh, world.render.commandField(2, RenderCommandBuffer.FIELD_COLOR))
+            when (tick) {
+                20, 186 -> assertEquals(Room.LAND, game.playerMesh)
+                23, 50, 120 -> assertEquals(Room.PLAYER, game.playerMesh)
+                145 -> assertEquals(Room.BLINK, game.playerMesh)
+                160 -> assertEquals(Room.JUMP, game.playerMesh)
+                195 -> assertEquals(Room.FALL, game.playerMesh)
+            }
             assertEquals(map.yaw, game.yaw)
             assertEquals(game.yaw, world.render.commandField(1, RenderCommandBuffer.FIELD_HEIGHT))
             assertEquals(0, mac.render.droppedCommandCount)
@@ -200,6 +218,8 @@ class FirstFrameTest {
         assertEquals(0, game.y)
         assertEquals(0, driver.render.commandField(1, RenderCommandBuffer.FIELD_X))
         assertEquals(Room.LIFT_X, driver.render.commandField(3, RenderCommandBuffer.FIELD_X))
+        assertEquals(Room.PLAYER, game.playerMesh)
+        assertEquals(0, driver.render.commandField(2, RenderCommandBuffer.FIELD_HEIGHT))
     }
 
     @Test fun diagonalSpeedIsBounded() {

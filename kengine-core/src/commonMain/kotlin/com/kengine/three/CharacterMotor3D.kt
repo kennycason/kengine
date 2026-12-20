@@ -62,7 +62,13 @@ class CharacterMotor3D(
         private set
     var support: MovingPlatform3D? = null
         private set
+    /** Last step's actual travel from movement input, excluding platform carry. */
+    var travelX = 0
+        private set
+    var travelZ = 0
+        private set
     private var speedY = 0
+    val rising get() = !grounded && speedY > 0
 
     init {
         require(radius > 0 && jumpSpeed > 0 && gravity > 0)
@@ -73,6 +79,8 @@ class CharacterMotor3D(
         this.x = x
         this.z = z
         y = ground.heightAt(x, z)
+        travelX = 0
+        travelZ = 0
         land(null)
     }
 
@@ -83,7 +91,12 @@ class CharacterMotor3D(
         val carried = !jumping && riding != null && platforms != null && isActive(riding, platforms)
         val dx = if (carried) riding.dx else 0
         val dz = if (carried) riding.dz else 0
+        val startX = x + dx
+        val startZ = z + dz
         move(moveX + dx, moveZ + dz)
+        // A wall clipping the carry must not count as a step in reverse.
+        travelX = (x - startX).coerceIn(minOf(0, moveX), maxOf(0, moveX))
+        travelZ = (z - startZ).coerceIn(minOf(0, moveZ), maxOf(0, moveZ))
         val floor = ground.heightAt(x, z)
         if (grounded && !jumping) {
             if (riding == null) {

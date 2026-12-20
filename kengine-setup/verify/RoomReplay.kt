@@ -62,17 +62,22 @@ class RoomReplay : PortableGame {
         game.update(sample)
         val expected = if (tick in 92..283) Room.EMBER else Room.TIDE
         if (game.room != expected || game.collected != (tick in 162..399)) failed = true
-        if (tick == 14 && game.y != 33) failed = true
-        if (tick == 45 && game.y != Room.floor(game.z)) failed = true
-        if (tick == 399 && game.z != Room.HALF - Room.RADIUS) failed = true
         when (tick) {
+            3 -> if (game.playerMesh != Room.STEP_LEFT) failed = true
+            11 -> if (game.playerMesh != Room.STEP_RIGHT) failed = true
+            14 -> if (game.y != 33 || game.playerMesh != Room.JUMP) failed = true
+            28, 595 -> if (game.playerMesh != Room.FALL) failed = true
+            45 -> if (game.y != Room.floor(game.z)) failed = true
+            399 -> if (game.z != Room.HALF - Room.RADIUS) failed = true
             400, 606 -> if (game.z != Room.SPAWN_Z || game.riding || game.yaw != 512) failed = true
+            420 -> if (game.playerMesh != Room.LAND) failed = true
+            423 -> if (game.playerMesh != Room.PLAYER) failed = true
             450 -> if (!game.riding || game.x != 70 || game.y != 52) failed = true
             480 -> if (game.yaw != 384) failed = true
             490, 555 -> if (game.yaw != 512) failed = true
-            545 -> if (game.yaw != 640) failed = true
+            545 -> if (game.yaw != 640 || game.playerMesh != Room.BLINK) failed = true
             550 -> if (!game.riding || game.x != 170 || game.y != 64) failed = true
-            560 -> if (game.riding || game.x != 161 || game.y != 75) failed = true
+            560 -> if (game.riding || game.x != 161 || game.y != 75 || game.playerMesh != Room.JUMP) failed = true
             586 -> if (!game.riding) failed = true
             605 -> if (game.riding || game.y != Room.floor(game.z)) failed = true
         }

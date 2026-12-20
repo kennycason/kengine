@@ -114,6 +114,12 @@ with integer math. The game chooses turn limits, ground tracking and which
 meshes to hide. Columns keep their bases and the lift keeps its rim.
 Visibility never changes collision.
 
+[CharacterAnimation3D](../kengine-core/src/commonMain/kotlin/com/kengine/three/CharacterAnimation3D.kt)
+reads the motor after each simulation tick. It derives facing and stride
+from actual travel relative to the platform. The game maps these values
+and the current motion to art. The room's map and 3D view sample the same
+pose. Extra draws never advance the animation.
+
 Use `N64World.room` for streamed opaque scenery and `N64World.mesh` for
 resident props. The [host](../kengine-n64/src/main/c/kengine_n64_rooms.h)
 reuses one room buffer and submits its color batches directly. This leaves

@@ -100,6 +100,12 @@ movement. The N64 compass points north as the camera turns. Both views
 use the same simulation. The generated `MainGameTest.kt` checks the 400-tick
 round trip and a 205-tick lift ride with camera turns, a jump and a landing.
 
+Ease the stick forward to walk and push farther to run. The robot turns
+with its movement. Its feet stop when a wall blocks it or the lift carries
+it. Edit `playerMesh` in `MainGame.kt` to select poses and `robot` in the
+baker to change their shapes. Seven poses and six props use 13 of the
+16 resident mesh slots.
+
 Edit `src/jvmMain/kotlin/BakeRoom.kt` to change the meshes. Run `./gradlew bakeRoom`
 to inspect the header and `rooms.bin` under `build/generated/n64/` without
 Docker. The ROM script runs this task automatically. Room geometry loads

@@ -109,6 +109,12 @@ Kotlin. See [controls and replay](../kengine-setup/README.md#play-the-3d-room).
   Landing uses the foot center and a downward crossing of the moving top.
   Keep the mesh origin at deck height. The lift and rim use resident mesh
   IDs, so their motion never triggers a room read.
+- Call [CharacterAnimation3D.update](../kengine-core/src/commonMain/kotlin/com/kengine/three/CharacterAnimation3D.kt)
+  once after the motor moves. Reset both on room entry. Specify run speed in
+  units per tick, step length in world units and landing duration in ticks.
+  A jump always interrupts the landing pose. The room maps idle, walk, run,
+  rise, fall and land to seven baked poses, including a blink. Each pose
+  uses one cache slot, and only the current pose draws.
 - Set [PortableThirdPersonCamera](../kengine-core/src/commonMain/kotlin/com/kengine/three/PortableThirdPersonCamera.kt)
   yaw before converting right and forward input with `worldX` and `worldZ`.
   One turn is 1024 units. North is 512. Follow the terrain under the player
