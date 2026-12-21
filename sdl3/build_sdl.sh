@@ -1,7 +1,9 @@
 #!/bin/sh
 #
 # Cross-platform SDL3 builder.
-# SDL3 3.4.0, SDL3_image 3.4.0, SDL3_ttf 3.2.0, SDL3_mixer 3.2.2, SDL3_net 3.2.0
+# SDL3 3.4.0, SDL3_image 3.4.0, SDL3_ttf 3.2.0, SDL3_mixer 3.2.2
+# SDL3_net release-3.2.x at 6f9eb7a fixes the MinGW io.h read/write conflict
+# in 3.2.0 (https://github.com/libsdl-org/SDL_net/issues/179).
 #
 # macOS: CI uses Homebrew for all SDL3 libraries. This script still keeps a
 #   source-build fallback for SDL3_net when invoked directly.
