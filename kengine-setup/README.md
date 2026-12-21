@@ -191,8 +191,9 @@ app=kengine-setup/build/bin/macosArm64/debugExecutable/kengine-setup.kexe
 
 The [Kengine Setup workflow](https://github.com/kennycason/kengine/actions/workflows/kengine-setup.yml)
 builds and tests the ZIP on Apple Silicon. Choose **Run workflow** for a
-downloadable Actions artifact without publishing. Pull requests touching
-Setup or its packaging inputs also get a test build.
+downloadable Actions artifact without publishing. Pull requests and pushes
+to `main` that change Setup or its packaging inputs also get a test build.
+Only a version tag publishes a public download.
 
 To publish, push a new `setup-vX.Y.Z` tag on the reviewed commit. For example,
 

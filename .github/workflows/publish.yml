@@ -116,7 +116,6 @@ jobs:
             mingw-w64-x86_64-libpng
             mingw-w64-x86_64-libwebp
             mingw-w64-x86_64-libtiff
-            mingw-w64-x86_64-chipmunk
             mingw-w64-x86_64-make
 
       - name: Checkout
@@ -130,6 +129,9 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
           cache: gradle
+
+      - name: Build Chipmunk for MINGW64
+        run: bash .github/scripts/build-chipmunk-mingw.sh
 
       - name: Cache SDL3 source builds
         uses: actions/cache@v4
@@ -190,7 +192,7 @@ jobs:
             --no-daemon --stacktrace
 
   publish-shared-and-macos:
-    runs-on: macos-14
+    runs-on: macos-15
     timeout-minutes: 45
     needs:
       - publish-linux-native

@@ -3,7 +3,7 @@ name: Kengine Setup
 on:
   workflow_dispatch:
   pull_request:
-    paths:
+    paths: &setup-paths
       - '.github/workflows/kengine-setup.yml'
       - 'kengine-setup/**'
       - 'docs/examples/first-frame/**'
@@ -15,6 +15,9 @@ on:
       - '*.gradle.kts'
       - 'buildSrc/**'
   push:
+    branches: [main]
+    paths: *setup-paths
+    # GitHub ignores path filters for tag pushes.
     tags: ['setup-v*']
 
 permissions:
