@@ -5,7 +5,7 @@ private const val USAGE = "Usage: kengine-setup new \"Game Title\" [--package de
 
 fun main(args: Array<String>) {
     try {
-        val checkout = Checkout(findCheckout())
+        val checkout = findCheckout()
         when (args.firstOrNull()) {
             null, "--smoke" -> openSetup(checkout, args.isNotEmpty())
             "--help" -> println(USAGE)

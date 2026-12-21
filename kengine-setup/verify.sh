@@ -7,26 +7,57 @@ rom=false
 replay=false
 switch=false
 gpu=false
+release=false
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --n64) rom=true ;;
         --replay) rom=true; replay=true ;;
         --switch) switch=true ;;
         --gpu) gpu=true ;;
+        --release) release=true ;;
         *) break ;;
     esac
     shift
 done
 
-./gradlew :kengine-core:jvmTest :kengine-setup:jvmTest :kengine-setup:linkDebugExecutableMacosArm64 "$@"
-setup="$root/kengine-setup/build/bin/macosArm64/debugExecutable/kengine-setup.kexe"
-SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy "$setup" --smoke
-
 work=$(mktemp -d "${TMPDIR:-/tmp}/Kengine test.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT
+if [ "$release" = true ]; then
+    if [ "$rom" = true ] || [ "$switch" = true ]; then
+        echo "Console toolchains are configured in the source checkout. Omit --release." >&2
+        exit 1
+    fi
+    ./gradlew :kengine-core:jvmTest :kengine-setup:jvmTest "$@"
+    revision=$(git rev-parse HEAD)
+    (
+        cd kengine-setup/build/release
+        zip=Kengine-Setup-macos-arm64.zip
+        shasum -a 256 -c "$zip.sha256"
+        ditto -x -k "$zip" "$work"
+    )
+    app="$work/Kengine Setup.app"
+    codesign --verify --deep --strict "$app"
+    setup="$app/Contents/MacOS/kengine-setup"
+    # Give Foundation a disposable home, with no existing engine or compiler settings.
+    export CFFIXED_USER_HOME="$work/Home"
+    mkdir "$CFFIXED_USER_HOME"
+else
+    ./gradlew :kengine-core:jvmTest :kengine-setup:jvmTest :kengine-setup:linkDebugExecutableMacosArm64 "$@"
+    setup="$root/kengine-setup/build/bin/macosArm64/debugExecutable/kengine-setup.kexe"
+fi
 xcrun --sdk macosx clang -std=c11 -Wall -Wextra -Werror -Ikengine-n64/src/main/c kengine-n64/src/test/c/rooms_test.c -o "$work/rooms-test"
 "$work/rooms-test"
 cd "$work"
+SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy "$setup" --smoke
+if [ "$release" = true ]; then
+    engine="$CFFIXED_USER_HOME/.kengine/engines/$revision/kengine"
+    test -x "$engine/gradlew"
+    test ! -e "$engine/kengine-kotlin/local.properties"
+    echo preserve > "$engine/kengine-kotlin/local.properties"
+    "$setup" new "Home Game" --no-n64
+    test "$(cat "$CFFIXED_USER_HOME/home-game/kengine.local")" -ef "$engine"
+    grep -qx preserve "$engine/kengine-kotlin/local.properties"
+fi
 "$setup" new "Lake Run" --parent . --package dev.example.lake
 test -x lake-run/gradlew
 test -x lake-run/build-n64.sh
@@ -51,6 +82,12 @@ test ! -e clouds/n64.init.gradle.kts
 "$setup" new "Star Port" --switch --parent .
 "$setup" new "Star Field" --desktop-2d --parent .
 "$setup" new "Star Board" --desktop-3d --parent .
+
+if [ "$release" = true ]; then
+    unset CFFIXED_USER_HOME
+    # A generated game must still build after the downloaded app is removed.
+    rm -rf "$app"
+fi
 
 for game in lake-run sun-court star-port star-field star-board; do
     cd "$work/$game"

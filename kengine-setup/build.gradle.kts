@@ -3,7 +3,7 @@ plugins {
     id("kengine.packaging") apply false
 }
 
-version = "0.1.0"
+version = providers.gradleProperty("kengine.setup.version").getOrElse("0.1.0")
 
 repositories { mavenCentral() }
 
@@ -15,7 +15,14 @@ kotlin {
         macosArm64 {
             binaries.executable {
                 entryPoint = "main"
-                linkerOpts(PlatformConfig.sharedLibLinkerOpts("SDL3", "SDL3_image", "SDL3_ttf"))
+                val ttf = providers.gradleProperty("kengine.setup.ttf").orNull
+                if (ttf != null) {
+                    // Release ZIPs link the vendored font library. Setup uses no image codecs.
+                    linkTaskProvider.configure { inputs.file(ttf) }
+                    linkerOpts(PlatformConfig.libPathOpts + listOf("-lSDL3", ttf) + PlatformConfig.macFrameworks)
+                } else {
+                    linkerOpts(PlatformConfig.sharedLibLinkerOpts("SDL3", "SDL3_image", "SDL3_ttf"))
+                }
             }
         }
         sourceSets.getByName("macosArm64Main").dependencies {

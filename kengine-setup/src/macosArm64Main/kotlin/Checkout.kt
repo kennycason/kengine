@@ -12,20 +12,47 @@ private fun read(path: String): String = NSString.stringWithContentsOfFile(path,
 fun absolute(path: String): String = NSURL.fileURLWithPath(path).URLByStandardizingPath?.path
     ?: error("Invalid directory")
 
-fun findCheckout(): String {
+// Gradle writes into the composite build. Keep it outside the signed app
+// and pin existing games to their original engine across app updates.
+private fun installEngine(bundled: String): Checkout {
+    val revision = read("$bundled/revision").trim()
+    require(revision.matches(Regex("[0-9a-f]{40}"))) { "Invalid bundled engine revision." }
+    val home = NSHomeDirectory()
+    val directory = "$home/.kengine/engines/$revision"
+    val root = "$directory/kengine"
+    if (!files.fileExistsAtPath(root)) {
+        check(files.createDirectoryAtPath(directory, true, null, null)) { "Cannot create $directory" }
+        val stage = "$directory/.${NSUUID().UUIDString}"
+        try {
+            check(files.copyItemAtPath(bundled, stage, null)) { "Cannot copy the bundled engine." }
+            // A second launch can finish installing this revision first.
+            check(renamex_np(stage, root, RENAME_EXCL.toUInt()) == 0 || files.fileExistsAtPath(root)) {
+                "Cannot install the engine in $directory"
+            }
+        } finally {
+            files.removeItemAtPath(stage, null)
+        }
+    }
+    check(read("$root/revision").trim() == revision) { "Unexpected engine revision at $root" }
+    return Checkout(root, home)
+}
+
+fun findCheckout(): Checkout {
+    NSBundle.mainBundle.resourcePath?.let { resources ->
+        if (files.fileExistsAtPath("$resources/kengine/revision")) return installEngine("$resources/kengine")
+    }
     val executable = NSProcessInfo.processInfo.arguments.first() as String
     for (start in listOf(absolute(executable), files.currentDirectoryPath)) {
         var dir = start
         while (dir.contains('/')) {
-            if (files.fileExistsAtPath("$dir/kengine-setup/build.gradle.kts")) return dir
+            if (files.fileExistsAtPath("$dir/kengine-setup/build.gradle.kts")) return Checkout(dir)
             dir = dir.substringBeforeLast('/')
         }
     }
     error("Run Setup from your Kengine checkout.")
 }
 
-class Checkout(val root: String) {
-    val parent = root.substringBeforeLast('/').ifEmpty { "/" }
+class Checkout(val root: String, val parent: String = root.substringBeforeLast('/').ifEmpty { "/" }) {
 
     // A quick local hint only. Gradle validates the actual compiler and Docker SDK on build.
     fun compilerHint(console: String): String {

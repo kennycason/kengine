@@ -4,10 +4,27 @@ Create a standalone Kotlin game for Apple Silicon, Nintendo 64 or Nintendo Switc
 The window runs in Kengine, including the pixel landscape, fonts, event loop
 and editing controls. AppKit handles directory selection, Finder and the clipboard.
 
-## Launch
+## Download and install
 
-From the Kengine root, use JDK 17, Xcode tools and Homebrew SDL3, SDL3_image
-and SDL3_ttf under `/opt/homebrew`. See [installation](../README.md#installation).
+Kengine Setup runs on **Apple Silicon Macs with macOS 15 or later**.
+It includes SDL, the templates and the engine sources. You can create a
+project offline without cloning Kengine or installing developer tools.
+
+1. Open [Kengine Setup releases](https://github.com/kennycason/kengine/releases?q=setup-v)
+   and download **Kengine-Setup-macos-arm64.zip** from the newest Setup release.
+   If the list is empty, [run from source](#run-from-source) until the first release.
+2. Unzip the file, drag **Kengine Setup.app** into **Applications** and open it.
+3. The app is ad-hoc signed and has no Apple notarization. If macOS blocks
+   a download you trust, open **System Settings → Privacy & Security**,
+   choose **Open Anyway** and confirm.
+
+To check the ZIP before opening it, download the accompanying `.zip.sha256`
+file into the same folder and run `shasum -a 256 -c Kengine-Setup-macos-arm64.zip.sha256` there.
+
+### Run from source
+
+Install JDK 17, Xcode and the [Homebrew dependencies](../README.md#installation).
+From the Kengine root, run
 
 ```sh
 ./gradlew :kengine-setup:run
@@ -39,13 +56,24 @@ target Apple Silicon. The 3D scene requires a Metal display.
    digits, spaces and hyphens. The N64 cartridge header allows 20 characters.
 2. Press Tab to edit the suggested Kotlin package. The suggestion follows
    the game title until you customize it. Command+A, C, X and V work in both fields.
-3. Choose a parent folder. The default places the new game next to Kengine.
+3. Choose a parent folder. The download defaults to your home folder.
+   When run from source, Setup defaults to the folder containing the checkout.
    Setup refuses to replace an existing file, link or folder.
 4. For **Portable 2D**, turn off **Add Nintendo 64 support** for a Mac-only
    launcher. The other starters include the targets shown in the table.
    Click **Create project** or press Return.
 
 ## Run your game
+
+To build games on your Mac, install [JDK 17](https://adoptium.net/temurin/releases/?version=17)
+and [Xcode](https://developer.apple.com/xcode/). Open Xcode once to finish setup.
+Install the desktop libraries using [Homebrew](https://brew.sh/).
+
+```sh
+brew install sdl3 sdl3_image sdl3_ttf sdl3_mixer
+```
+
+The first build downloads Gradle and Kotlin. The console toolchains are optional.
 
 Click **Show in Finder** to locate the new folder and open it as its own IntelliJ
 project. You can also copy a Terminal command that changes to the game folder
@@ -119,6 +147,14 @@ Use the same generator without opening a window. The parent must already exist.
 Omit `--package` for the suggested package. Choose one starter flag.
 Portable 2D is the default and accepts `--no-n64` to omit the ROM script.
 
+For the downloaded app, run
+
+```sh
+"/Applications/Kengine Setup.app/Contents/MacOS/kengine-setup" new "Star Lane" --parent "$HOME"
+```
+
+From a source checkout, run
+
 ```sh
 ./gradlew :kengine-setup:linkDebugExecutableMacosArm64
 app=kengine-setup/build/bin/macosArm64/debugExecutable/kengine-setup.kexe
@@ -131,6 +167,12 @@ app=kengine-setup/build/bin/macosArm64/debugExecutable/kengine-setup.kexe
 
 ## How the projects fit together
 
+- On first launch the downloaded app copies its engine to
+  `~/.kengine/engines/<commit>/kengine`. The game's `kengine.local` points
+  there. You can update or remove Setup and keep building existing games.
+  Keep each engine folder while games use it. For N64 or Switch, configure
+  [the compiler fork](../kengine-kotlin/README.md) in that engine's
+  `kengine-kotlin/local.properties`.
 - [First frame](../docs/examples/first-frame/README.md) is the runnable source
   template. Setup reads an explicit list of files, the wrapper and the Kotlin
   version in the checkout's version catalog. It leaves Git initialization to you.
@@ -144,6 +186,46 @@ app=kengine-setup/build/bin/macosArm64/debugExecutable/kengine-setup.kexe
   distinct titles because backend intermediates are keyed by artifact name.
 - The [room template](templates/room/) replaces the 2D game and test and adds
   a JVM mesh baker. It selects the view with [`render.supportsWorld3D`](../docs/ARCHITECTURE.md#sharing-3d-gameplay).
+
+## Release Kengine Setup
+
+The [Kengine Setup workflow](https://github.com/kennycason/kengine/actions/workflows/kengine-setup.yml)
+builds and tests the ZIP on Apple Silicon. Choose **Run workflow** for a
+downloadable Actions artifact without publishing. Pull requests touching
+Setup or its packaging inputs also get a test build.
+
+To publish, push a new `setup-vX.Y.Z` tag on the reviewed commit. For example,
+
+```sh
+git tag setup-v0.1.0
+git push origin setup-v0.1.0
+```
+
+The tag sets the app version. After all checks pass, GitHub publishes the ZIP
+and SHA-256 checksum and marks the release as Latest. The separate `v*`
+package workflow does not run for these tags. After the first release, share
+the [direct ZIP link](https://github.com/kennycason/kengine/releases/latest/download/Kengine-Setup-macos-arm64.zip)
+while Setup is the repository's latest release, or use the versioned link in
+the release notes to pin a specific download.
+
+To reproduce a release from a clean checkout, install the
+[source build dependencies](../README.md#installation) and run
+
+```sh
+git submodule update --init sdl3/SDL_ttf
+git -C sdl3/SDL_ttf submodule update --init external/freetype
+./kengine-setup/package-release.sh 0.1.0
+./kengine-setup/verify.sh --release
+```
+
+The ZIP and checksum are in `kengine-setup/build/release/`. The engine and
+templates come from `git archive HEAD`. The check extracts the ZIP outside
+the checkout, verifies the signature, generates the games in a temporary
+home and removes the app before testing and linking the games.
+
+The download includes SDL3, SDL3_ttf and FreeType. Portions of this software
+are copyright © 2023 The FreeType Project (www.freetype.org). All rights reserved.
+See `Contents/Resources/Licenses` inside the app for the license texts.
 
 ## Verify changes
 
