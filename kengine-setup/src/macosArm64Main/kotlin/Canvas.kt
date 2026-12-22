@@ -171,7 +171,7 @@ internal class Canvas(private val game: GameContext) {
         mark.forEachIndexed { row, line ->
             line.forEachIndexed { col, c -> if (c == '1') rect(32 + col * 4, 40 + row * 4, 4, 4, mint) }
         }
-        brand.text("Kengine", 68, 38, paper)
+        brand.text("engine", 58, 38, paper)
         val t = SDL_GetTicks().toInt() / 120
         for (i in 1..32) {
             val x = 12 + (i * 79) % 292
