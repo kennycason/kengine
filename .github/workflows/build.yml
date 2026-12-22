@@ -3,8 +3,18 @@ name: Build & Test
 on:
   push:
     branches: [ main ]
+    # Skip the platform builds only when every changed file matches this list.
+    paths-ignore: &non-build-paths
+      - 'README.md'
+      - 'kengine-setup/README.md'
+      - 'kengine-setup/screenshots/**'
+      - 'kengine-setup/package-release.sh'
+      - 'kengine-setup/verify.sh'
+      - '.github/workflows/kengine-setup.yml'
+      - '.github/workflows/publish.yml'
   pull_request:
     branches: [ main ]
+    paths-ignore: *non-build-paths
 
 jobs:
   build-macos:
