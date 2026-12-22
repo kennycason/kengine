@@ -10,7 +10,7 @@ Kengine Setup runs on **Apple Silicon Macs with macOS 15 or later**.
 It includes SDL, the templates and the engine sources. You can create a
 project offline without cloning Kengine or installing developer tools.
 
-1. Open [Kengine Setup releases](https://github.com/kennycason/kengine/releases?q=setup-v)
+1. Open [Kengine Setup releases](https://github.com/kennycason/kengine/releases?q=kengine-setup-v)
    and download **Kengine-Setup-macos-arm64.zip** from the newest Setup release.
    If the list is empty, [run from source](#run-from-source) until the first release.
 2. Unzip the file, drag **Kengine Setup.app** into **Applications** and open it.
@@ -193,13 +193,13 @@ The [Kengine Setup workflow](https://github.com/kennycason/kengine/actions/workf
 builds and tests the ZIP on Apple Silicon. Choose **Run workflow** for a
 downloadable Actions artifact without publishing. Pull requests and pushes
 to `main` that change Setup or its packaging inputs also get a test build.
-Only a version tag publishes a public download.
 
-To publish, push a new `setup-vX.Y.Z` tag on the reviewed commit. For example,
+To publish, push a new `kengine-setup-vX.Y.Z` tag on the reviewed commit.
+For version 0.1.0, check out that commit and run
 
 ```sh
-git tag setup-v0.1.0
-git push origin setup-v0.1.0
+git tag kengine-setup-v0.1.0
+git push origin kengine-setup-v0.1.0
 ```
 
 The tag sets the app version. After all checks pass, GitHub publishes the ZIP

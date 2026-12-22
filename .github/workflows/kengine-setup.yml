@@ -18,7 +18,7 @@ on:
     branches: [main]
     paths: *setup-paths
     # GitHub ignores path filters for tag pushes.
-    tags: ['setup-v*']
+    tags: ['kengine-setup-v*']
 
 permissions:
   contents: read
@@ -47,8 +47,8 @@ jobs:
 
       - name: Package Kengine Setup
         run: |
-          if [[ "$GITHUB_REF" == refs/tags/setup-v* ]]; then
-            ./kengine-setup/package-release.sh "${GITHUB_REF_NAME#setup-v}"
+          if [[ "$GITHUB_REF" == refs/tags/kengine-setup-v* ]]; then
+            ./kengine-setup/package-release.sh "${GITHUB_REF_NAME#kengine-setup-v}"
           else
             ./kengine-setup/package-release.sh
           fi
@@ -68,7 +68,7 @@ jobs:
   release:
     name: Publish Kengine Setup
     needs: build
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/setup-v')
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/kengine-setup-v')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -86,7 +86,7 @@ jobs:
           zip=Kengine-Setup-macos-arm64.zip
           sha256sum --check "$zip.sha256"
           gh release create "$GITHUB_REF_NAME" "$zip" "$zip.sha256" \
-            --verify-tag --latest --title "Kengine Setup ${GITHUB_REF_NAME#setup-v}" --notes-file - <<NOTES
+            --verify-tag --latest --title "Kengine Setup ${GITHUB_REF_NAME#kengine-setup-v}" --notes-file - <<NOTES
           [Download Kengine Setup for Apple Silicon]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/$zip) · macOS 15 or later
 
           Unzip the download, drag **Kengine Setup** into **Applications** and open it.
