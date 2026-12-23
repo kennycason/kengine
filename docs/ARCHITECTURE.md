@@ -7,7 +7,7 @@ Choose the entry point based on where the game will run.
 
 | Goal | Start here | Boundary |
 |---|---|---|
-| New project on Apple Silicon | [Kengine Setup](../kengine-setup/README.md) | Five starters share a standalone Gradle build, Mac launcher and JVM tests |
+| New project on Apple Silicon or Debian amd64 | [Kengine Setup](../kengine-setup/README.md) | Four starters on Linux and five on Mac generate a standalone Gradle build, native launcher and JVM tests |
 | Desktop 2D with sprites, scenes or UI | [Hello World](../games/helloworld/src/nativeMain/kotlin/HelloWorldLauncher.kt) | `Game`, SDL renderer, contexts and hooks |
 | Portable 2D | [First frame](examples/first-frame/README.md), [Boxxle core](../games/boxxle-core/), [desktop launcher](../games/boxxle-desktop/src/nativeMain/kotlin/BoxxleLauncher.kt) | `PortableGame` in common Kotlin, separate host for input and presentation |
 | Desktop 3D | [GPU demo](../games/kengine-3d-demos/src/nativeMain/kotlin/Kengine3dDemosLauncher.kt), [viewer](../kengine-3d-model-viewer/README.md) | `RenderBackend.SDL_GPU_3D`, `GpuContext`, GPU resources |

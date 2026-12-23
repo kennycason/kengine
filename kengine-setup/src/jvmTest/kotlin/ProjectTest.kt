@@ -8,7 +8,7 @@ class ProjectTest {
 
     @Test fun roomIncludesTheOfflineBakerAndBothViews() {
         val room = Project("Sky Gate", "dev.example.sky", starter = Starter.ROOM)
-        val files = room.render(::read)
+        val files = room.render(DesktopHost.MAC, ::read)
         assertContains(files.getValue("build.gradle.kts"), "dev.example.sky.BakeRoomKt")
         assertContains(files.getValue("src/jvmMain/kotlin/BakeRoom.kt"), "package dev.example.sky")
         assertContains(files.getValue("src/commonMain/kotlin/MainGame.kt"), "render.supportsWorld3D")
@@ -23,7 +23,7 @@ class ProjectTest {
 
     @Test fun switchRegistersOnlyItsOwnConsoleBuild() {
         val game = Project("Star Map", "dev.star.map", Starter.SWITCH)
-        val files = game.render(::read)
+        val files = game.render(DesktopHost.MAC, ::read)
         assertFalse(files.keys.any { "n64" in it })
         assertContains(files.getValue("switch.gradle.kts"), "dev.star.map.SwitchGame")
         assertContains(files.getValue("switch.init.gradle.kts"), "switch.gradle.kts")
@@ -38,7 +38,7 @@ class ProjectTest {
     @Test fun desktopStartersOnlyPullInGpuCodeFor3D() {
         for (starter in listOf(Starter.DESKTOP_2D, Starter.DESKTOP_3D)) {
             val game = Project("Star Map", "dev.star.map", starter)
-            val files = game.render(::read)
+            val files = game.render(DesktopHost.MAC, ::read)
             assertNull(game.console)
             assertNotNull(game.copy(n64 = true).problem())
             assertTrue(files.keys.none { "n64" in it || "switch" in it || it.endsWith(".sh") })
@@ -52,6 +52,31 @@ class ProjectTest {
                 assertEquals(gpu, "kengine-3d" in files.getValue(path))
                 assertEquals(gpu, "kengine-reactive" in files.getValue(path))
             }
+        }
+    }
+
+    @Test fun linuxStartersGenerateNativeLaunchersAndKeepConsoleSelections() {
+        val host = DesktopHost.LINUX
+        assertEquals(Starter.entries - Starter.DESKTOP_3D, host.starters)
+        for (starter in host.starters) {
+            val project = Project("Star Lane", starter = starter)
+            val files = project.render(host, ::read)
+            val build = files.getValue("build.gradle.kts")
+            assertContains(build, "linuxX64 {")
+            assertContains(build, "linuxX64Main.dependencies")
+            assertContains(build, "-lSDL3_ttf")
+            assertContains(files.getValue("README.md"), "runDebugExecutableLinuxX64")
+            val launcher = files.getValue("src/linuxX64Main/kotlin/Main.kt")
+            if (starter == Starter.DESKTOP_2D) {
+                assertContains(launcher, host.monoFont)
+                assertTrue("src/linuxX64Main/kotlin/Controls.kt" in files)
+            }
+            project.console?.let { assertTrue("build-$it.sh" in files) }
+            assertFalse(files.keys.any { "macosArm64" in it })
+            assertFalse(files.values.any { "macosArm64" in it || "/opt/homebrew" in it || "/System/Library" in it })
+        }
+        assertFailsWith<IllegalArgumentException> {
+            Project("Star Lane", starter = Starter.DESKTOP_3D).render(host) { fail(it) }
         }
     }
 
@@ -75,8 +100,8 @@ class ProjectTest {
 
     @Test fun generatesFromThePlayableExample() {
         val game = Project("Star Lane 64", "dev.example.star64")
-        val files = game.render(::read)
-        assertEquals(files, game.render(::read))
+        val files = game.render(DesktopHost.MAC, ::read)
+        assertEquals(files, game.render(DesktopHost.MAC, ::read))
         assertEquals(11, files.size)
         assertContains(files.getValue("gradle.properties"), "org.gradle.jvmargs=")
         assertContains(files.getValue("settings.gradle.kts"), "rootProject.name = \"star-lane-64\"")
@@ -92,7 +117,7 @@ class ProjectTest {
 
     @Test fun desktopOnlyUsesCheckoutVersion() {
         val game = Project("An Unusually Long Title", n64 = false)
-        val files = game.render { if (it.endsWith(".toml")) "kotlin = \"2.6.0\"" else read(it) }
+        val files = game.render(DesktopHost.MAC) { if (it.endsWith(".toml")) "kotlin = \"2.6.0\"" else read(it) }
         assertTrue(files.keys.none { "n64" in it })
         assertContains(files.getValue("build.gradle.kts"), "version \"2.6.0\"")
         assertNotNull(game.copy(n64 = true).problem())
@@ -101,7 +126,7 @@ class ProjectTest {
 
     @Test fun rejectsUnsafeNamesBeforeReading() {
         for (title in listOf("", "a..", "../escape", "/tmp", "a\nb", "x\"", "a$(id)", "1a", "Kengine", "a--b")) {
-            assertFailsWith<IllegalArgumentException> { Project(title).render { fail(it) } }
+            assertFailsWith<IllegalArgumentException> { Project(title).render(DesktopHost.MAC) { fail(it) } }
         }
         for (name in listOf("", ".foo", "a..b", "a.class", "kotlin.test", "x\n", "foo.1", "my-pkg")) {
             assertNotNull(Project("Valid", name).problem(), name)

@@ -17,17 +17,16 @@ private const val sky = 0x181c42ffu
 
 internal class Canvas(private val game: GameContext) {
     private fun face(name: String, size: Int) = game.font.addFont(
-        name, "/System/Library/Fonts/$name", size.toFloat(), smooth = true
+        name, name, size.toFloat(), smooth = true
     )
-    private val bold = "Supplemental/Arial Bold.ttf"
-    private val heading = face(bold, 32)
-    private val brand = face(bold, 27)
-    private val label = face(bold, 16)
-    private val button = face(bold, 17)
-    private val regular = face("Supplemental/Arial.ttf", 16)
-    private val small = face("Supplemental/Arial.ttf", 14)
-    private val mono = face("Menlo.ttc", 14)
-    private val code = face("Menlo.ttc", 16)
+    private val heading = face(boldFont, 32)
+    private val brand = face(boldFont, 27)
+    private val label = face(boldFont, 16)
+    private val button = face(boldFont, 17)
+    private val regular = face(regularFont, 16)
+    private val small = face(regularFont, 14)
+    private val mono = face(host.monoFont, 14)
+    private val code = face(host.monoFont, 16)
     private val advance = code.measureTextWidth("0")
     private val capacity = (titleBox.width - 32) / advance
     private val textX = titleBox.x + 16
@@ -84,7 +83,7 @@ internal class Canvas(private val game: GameContext) {
             project.switch -> "   /   Switch"
             else -> ""
         }
-        regular.text("macOS   /   JVM tests$console", 32, 522, paper)
+        regular.text("${host.label}   /   JVM tests$console", 32, 522, paper)
         mono.text(mono.fit("${project.slug}/", 256), 32, 557, 0xb3bce1ffu)
 
         fun Box.hover() = contains(window.x, window.y)
@@ -124,8 +123,8 @@ internal class Canvas(private val game: GameContext) {
             n64Box.fill(if (project.console != null) 0xe7e9ffffu else 0xe9edf5ffu)
             val detail = when (starter) {
                 Starter.PORTABLE -> "Add Nintendo 64 support"
-                Starter.ROOM -> "3D on N64, overhead map on Mac"
-                Starter.SWITCH -> "Nintendo Switch homebrew with Mac preview"
+                Starter.ROOM -> "3D on N64, overhead map on desktop"
+                Starter.SWITCH -> "Nintendo Switch homebrew with desktop preview"
                 Starter.DESKTOP_2D -> "Desktop 2D  /  SDL renderer"
                 Starter.DESKTOP_3D -> "Desktop 3D  /  SDL GPU"
             }
@@ -151,17 +150,17 @@ internal class Canvas(private val game: GameContext) {
                 mono.text(value, 380, this.y + 17)
                 small.text(if (copied == this) "Copied" else "Copy", 785, this.y + 17, accent)
             }
-            copyMac.command(macCommand)
+            copyDesktop.command(desktopCommand)
             if (project.console != null) copyConsole.command(romCommand)
             val tip = when (starter) {
-                Starter.ROOM -> "Explore the map on Mac. Open the 3D ROM in ares."
+                Starter.ROOM -> "Explore the map on desktop. Open the 3D ROM in ares."
                 Starter.PORTABLE -> "Edit MainGame.kt to change how the square moves."
                 Starter.SWITCH -> "Collect the stars. Find the NRO under build/switch."
                 else -> "Collect the stars with WASD. Press Space to reset."
             }
             regular.text(tip, 368, 410, muted)
             another.action("New project", primary = false)
-            finder.action("Show in Finder")
+            openFolder.action(openLabel)
         }
     }
 

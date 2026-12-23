@@ -1,11 +1,12 @@
 import setup.*
 import kotlin.system.exitProcess
 
-private const val USAGE = "Usage: kengine-setup new \"Game Title\" [--package dev.example.game] [--parent DIR] [--no-n64 | --room | --switch | --desktop-2d | --desktop-3d]"
+private val starterFlags = host.starters.filter { it != Starter.PORTABLE }.joinToString(" | ") { it.flag }
+private val USAGE = "Usage: kengine-setup new \"Game Title\" [--package dev.example.game] [--parent DIR] [--no-n64 | $starterFlags]"
 
 fun main(args: Array<String>) {
     try {
-        val checkout = findCheckout()
+        val checkout by lazy { findCheckout() }
         when (args.firstOrNull()) {
             null, "--smoke" -> openSetup(checkout, args.isNotEmpty())
             "--help" -> println(USAGE)

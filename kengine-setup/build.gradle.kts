@@ -25,6 +25,8 @@ kotlin {
                 linkTaskProvider.configure { inputs.file(ttf) }
                 linkerOpts(PlatformConfig.libPathOpts + listOf("-lSDL3", ttf) + PlatformConfig.macFrameworks)
             } else {
+                // Keep unused libraries (notably SDL_image) out of the Debian runtime dependencies.
+                if (desktop.name == "linuxX64") linkerOpts("-Wl,--as-needed")
                 linkerOpts(PlatformConfig.sharedLibLinkerOpts("SDL3", "SDL3_image", "SDL3_ttf"))
             }
         }

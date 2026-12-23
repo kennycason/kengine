@@ -16,6 +16,14 @@ enum class Starter(val label: String, val flag: String) {
     DESKTOP_3D("Desktop 3D", "--desktop-3d")
 }
 
+enum class DesktopHost(val label: String, val target: String, val monoFont: String) {
+    MAC("macOS", "macosArm64", "/System/Library/Fonts/Menlo.ttc"),
+    LINUX("Linux", "linuxX64", "/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf");
+
+    val command = "./gradlew jvmTest runDebugExecutable${target.replaceFirstChar { it.uppercase() }}"
+    val starters get() = Starter.entries.filter { it != Starter.DESKTOP_3D || this == MAC }
+}
+
 data class Project(
     val title: String,
     val namespace: String = defaultPackage(title),
@@ -58,8 +66,9 @@ val wrapper = listOf(
     "gradlew", "gradlew.bat", "gradle/wrapper/gradle-wrapper.jar", "gradle/wrapper/gradle-wrapper.properties"
 )
 
-fun Project.render(read: (String) -> String): Map<String, String> {
+fun Project.render(host: DesktopHost, read: (String) -> String): Map<String, String> {
     problem()?.let { throw IllegalArgumentException(it) }
+    require(starter in host.starters) { "Desktop 3D currently requires Metal on macOS." }
     val version = Regex("""(?m)^kotlin\s*=\s*"([^"]+)"""").find(read("gradle/libs.versions.toml"))
         ?.groupValues?.get(1) ?: error("Missing Kotlin version in gradle/libs.versions.toml")
     fun sample(path: String) = read("$SAMPLE/$path")
@@ -71,14 +80,21 @@ fun Project.render(read: (String) -> String): Map<String, String> {
     val sampleGame = starter == Starter.PORTABLE
     val main = "src/commonMain/kotlin"
     val tests = "src/commonTest/kotlin"
-    val mac = "src/macosArm64Main/kotlin"
+    val native = "src/${host.target}Main/kotlin"
+    val exampleLauncher = "src/macosArm64Main/kotlin/Main.kt"
 
     return buildMap {
         put(".gitignore", sample(".gitignore"))
         // The composite loads the engine's buildSrc, KMP and native compiler in the same daemon.
         put("gradle.properties", "org.gradle.jvmargs=-Xmx2g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8\n")
         val settings = sample("settings.gradle.kts").replace("first-frame", slug)
-        val build = sample("build.gradle.kts").replace(Regex("""version "[^"]+""""), "version \"$version\"")
+        val sampleBuild = sample("build.gradle.kts").replace(Regex("""version "[^"]+""""), "version \"$version\"")
+        val build = when (host) {
+            DesktopHost.MAC -> sampleBuild
+            DesktopHost.LINUX -> sampleBuild.replace("macosArm64", host.target)
+                .replace(Regex("""linkerOpts\(.*\)"""),
+                    """linkerOpts("-L/usr/local/lib", "-L/usr/lib/x86_64-linux-gnu", "-lSDL3", "-lSDL3_image", "-lSDL3_ttf", "-Wl,--allow-shlib-undefined")""")
+        }
         put("settings.gradle.kts", if (gpu) settings.replace("dependencySubstitution {", """
             |dependencySubstitution {
             |        substitute(module("local.kengine:kengine-reactive")).using(project(":kengine-reactive"))
@@ -99,18 +115,19 @@ fun Project.render(read: (String) -> String): Map<String, String> {
         put("$tests/MainGameTest.kt", if (sampleGame) game("$tests/FirstFrameTest.kt") else template("FirstFrameTest.kt"))
         val launcher = when {
             desktop -> {
-                put("$mac/Controls.kt", template("Controls.kt"))
+                put("$native/Controls.kt", template("Controls.kt"))
                 template(if (gpu) "Desktop3D.kt" else "Desktop2D.kt")
+                    .replace(DesktopHost.MAC.monoFont, host.monoFont)
             }
             switch -> {
                 put("$main/SwitchGame.kt", template("SwitchGame.kt"))
                 put("$tests/SwitchGameTest.kt", template("SwitchGameTest.kt"))
-                customize(sample("$mac/Main.kt").replace("FirstFrame", "SwitchGame"))
+                customize(sample(exampleLauncher).replace("FirstFrame", "SwitchGame"))
                     .replace("width = 320, height = 240", "width = 960, height = 540")
             }
-            else -> game("$mac/Main.kt")
+            else -> game(exampleLauncher)
         }
-        put("$mac/Main.kt", launcher.replace("title = \"First frame\"", "title = \"$title\""))
+        put("$native/Main.kt", launcher.replace("title = \"First frame\"", "title = \"$title\""))
         if (room) put("src/jvmMain/kotlin/BakeRoom.kt", template("BakeRoom.kt"))
         console?.let { target ->
             val config = if (switch) """
@@ -134,7 +151,7 @@ fun Project.render(read: (String) -> String): Map<String, String> {
                 .replace("first-frame-n64", artifact).replace("to/first-frame\"", "to/$slug\""))
             put("build-$target.sh", consoleScript(target))
         }
-        put("README.md", readme())
+        put("README.md", readme(host))
     }
 }
 
@@ -156,18 +173,18 @@ private fun Project.consoleScript(target: String) = """
         :games:$artifact:${if (switch) "buildSwitchNro" else "buildN64Z64"} "$@"
 """.trimIndent() + "\n"
 
-private fun Project.readme() = buildString {
+private fun Project.readme(host: DesktopHost) = buildString {
     appendLine("# $title")
     appendLine()
-    appendLine("Open this directory in IntelliJ or run the wrapper with JDK 17 on Apple Silicon.")
-    appendLine("Follow the [Mac build instructions](https://github.com/kennycason/kengine/tree/main/kengine-setup#run-your-game)")
-    appendLine("to install Xcode and the Homebrew SDL libraries.")
+    appendLine("Open this directory in IntelliJ or run the wrapper with JDK 17 or 21 on ${host.label}.")
+    appendLine("Follow the [desktop build instructions](https://github.com/kennycason/kengine/tree/main/kengine-setup#run-your-game)")
+    appendLine("to install the SDL development libraries.")
     appendLine("The downloaded Setup app installs the matching engine and writes its path")
     appendLine("to the ignored `kengine.local` file. To use your own checkout, put its path")
     appendLine("in that file or remove it and use `../kengine`. Keep Kotlin versions aligned.")
     appendLine()
     appendLine("```sh")
-    appendLine("./gradlew jvmTest runDebugExecutableMacosArm64")
+    appendLine(host.command)
     appendLine("```")
     appendLine()
     if (room) {
@@ -186,7 +203,7 @@ private fun Project.readme() = buildString {
         appendLine("Move the square with the arrow keys. Edit `src/commonMain/kotlin/MainGame.kt`")
     }
     appendLine("and run its tests in `src/commonTest/kotlin/MainGameTest.kt`.")
-    appendLine("The desktop entry point is in `src/macosArm64Main/kotlin/Main.kt`.")
+    appendLine("The desktop entry point is in `src/${host.target}Main/kotlin/Main.kt`.")
     if (switch) {
         appendLine()
         appendLine("## Nintendo Switch")
@@ -194,7 +211,7 @@ private fun Project.readme() = buildString {
         appendLine("Follow the [Switch guide](https://github.com/kennycason/kengine/blob/main/docs/NINTENDO_SWITCH.md)")
         appendLine("to configure devkitPro and the Kengine Kotlin fork. Run `./build-switch.sh`")
         appendLine("to produce `build/switch/$artifact.nro`. Use the D-pad or stick to move and A to reset.")
-        appendLine("The Mac preview and Switch share `src/commonMain/kotlin/SwitchGame.kt`.")
+        appendLine("The desktop preview and Switch share `src/commonMain/kotlin/SwitchGame.kt`.")
     }
     if (n64) {
         appendLine()

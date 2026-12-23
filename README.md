@@ -4,13 +4,13 @@ Kotlin Native Game Engine (`KNGN`?)
 
 Kengine is a Kotlin game framework with SDL3 desktop rendering, portable game logic and experimental Nintendo Switch and Nintendo 64 backends.
 
-**[Get Kengine Setup for Apple Silicon](kengine-setup/README.md#download-and-install)** ·
+**[Get Kengine Setup for Apple Silicon or Debian amd64](kengine-setup/README.md#download-and-install)** ·
 [Setup releases](https://github.com/kennycason/kengine/releases?q=kengine-setup-v)
 
 The app includes the starter files and matching engine sources. You can create a game without cloning this repository.
 From a source checkout, run `./gradlew :kengine-setup:run`.
-Choose **Portable 2D**, **N64 3D**, **Switch**, **Desktop 2D** or **Desktop 3D**.
-Every starter creates a standalone game with a Mac launcher and JVM tests.
+Choose **Portable 2D**, **N64 3D**, **Switch**, **Desktop 2D** or **Desktop 3D** (Mac only).
+Every starter creates a standalone game with a native launcher for your host and JVM tests.
 Try the streamed N64 courtyards, build a Switch homebrew NRO or explore the desktop Metal renderer.
 
 <p align="center">

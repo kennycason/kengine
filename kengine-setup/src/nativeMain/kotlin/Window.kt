@@ -8,8 +8,6 @@ import com.kengine.createGameContext
 import com.kengine.log.Logger
 import com.kengine.sdl.SDLEventContext.EventType
 import kotlinx.cinterop.toKString
-import platform.AppKit.*
-import platform.Foundation.NSURL
 import sdl3.*
 
 fun openSetup(checkout: Checkout, smoke: Boolean) {
@@ -53,20 +51,21 @@ internal data class Box(val x: Int, val y: Int, val width: Int, val height: Int 
     fun contains(mx: Int, my: Int) = mx in x until x + width && my in y until y + height
 }
 
-internal val starterBoxes = Starter.entries.mapIndexed { i, starter ->
-    starter to Box(368 + 97 * i, 61, 92, 36)
+internal val starterBoxes = host.starters.mapIndexed { i, starter ->
+    val stride = 485 / host.starters.size
+    starter to Box(368 + stride * i, 61, stride - 5, 36)
 }
 internal val titleBox = Box(368, 135, 480)
 internal val packageBox = Box(368, 222, 480)
 internal val folderBox = Box(368, 309, 480)
 internal val n64Box = Box(368, 382, 480, 78)
 internal val submitBox = Box(368, 510, 480, 50)
-internal val copyMac = Box(368, 262, 480, 52)
+internal val copyDesktop = Box(368, 262, 480, 52)
 internal val copyConsole = Box(368, 326, 480, 52)
 internal val another = Box(368, 510, 188, 50)
-internal val finder = Box(568, 510, 280, 50)
+internal val openFolder = Box(568, 510, 280, 50)
 
-internal class SetupWindow(private val context: GameContext, private val checkout: Checkout) {
+internal class SetupWindow(val context: GameContext, private val checkout: Checkout) {
     val title = TextField("Star Lane")
     var namespace = TextField(defaultPackage(title.text))
         private set
@@ -83,14 +82,14 @@ internal class SetupWindow(private val context: GameContext, private val checkou
         starter == Starter.SWITCH -> switchHint
         starter == Starter.DESKTOP_3D -> "Use Metal for a depth-tested scene with animated collectibles."
         starter == Starter.DESKTOP_2D -> "Draw with Kengine geometry, keyboard input and a font."
-        else -> "You can run the macOS game without the console toolchain."
+        else -> "You can run the desktop game without the console toolchain."
     }
     var x = -1
     var y = -1
     var error: String? = null
     var created: String? = null
     var copied: Box? = null
-    val macCommand = "./gradlew jvmTest runDebugExecutableMacosArm64"
+    val desktopCommand = host.command
     val romCommand get() = "./build-${project.console}.sh"
 
     init { title.selectAll() }
@@ -114,29 +113,8 @@ internal class SetupWindow(private val context: GameContext, private val checkou
         }
     }
 
-    private fun pickDirectory() {
-        val panel = NSOpenPanel.openPanel()
-        panel.canChooseFiles = false
-        panel.canChooseDirectories = true
-        panel.canCreateDirectories = true
-        panel.allowsMultipleSelection = false
-        panel.directoryURL = NSURL.fileURLWithPath(directory)
-        panel.prompt = "Choose folder"
-        if (panel.runModal() == NSModalResponseOK) {
-            directory = panel.URL?.path ?: directory
-            error = null
-        }
-    }
-
-    private fun copy(text: String) {
-        NSPasteboard.generalPasteboard.apply {
-            clearContents()
-            setString(text, forType = NSPasteboardTypeString)
-        }
-    }
-
     fun key(key: UInt, mods: Int, repeated: Boolean) {
-        val command = (mods and SDL_KMOD_GUI.toInt()) != 0
+        val command = (mods and shortcutMask) != 0
         val shift = (mods and SDL_KMOD_SHIFT.toInt()) != 0
         if (key == SDLK_ESCAPE || (command && key == SDLK_Q)) context.isRunning = false
         if (created != null) return
@@ -153,7 +131,7 @@ internal class SetupWindow(private val context: GameContext, private val checkou
             SDLK_END -> edit { move(text.length, shift) }
             SDLK_A -> if (command) focus?.selectAll()
             SDLK_V -> if (command && !repeated) {
-                NSPasteboard.generalPasteboard.stringForType(NSPasteboardTypeString)?.let { edit { insert(it.trim()) } }
+                paste()?.let { edit { insert(it.trim()) } }
             }
             SDLK_C, SDLK_X -> if (command && !repeated) edit {
                 if (start != end) {
@@ -169,16 +147,16 @@ internal class SetupWindow(private val context: GameContext, private val checkou
         if (path != null) {
             val cd = "cd '" + path.replace("'", "'\\''") + "' && "
             when {
-                finder.contains(mx, my) -> NSWorkspace.sharedWorkspace.openURL(NSURL.fileURLWithPath(path))
+                openFolder.contains(mx, my) -> showFolder(path)
                 another.contains(mx, my) -> {
                     created = null
                     copied = null
                     focus = title
                     title.selectAll()
                 }
-                copyMac.contains(mx, my) -> {
-                    copy(cd + macCommand)
-                    copied = copyMac
+                copyDesktop.contains(mx, my) -> {
+                    copy(cd + desktopCommand)
+                    copied = copyDesktop
                 }
                 project.console != null && copyConsole.contains(mx, my) -> {
                     copy(cd + romCommand)
