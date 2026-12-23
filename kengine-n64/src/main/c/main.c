@@ -47,6 +47,7 @@ int kengine_n64_vsnprintf_o64(char* destination, size_t capacity,
 #endif
 #ifdef KENGINE_N64_SOUND_ASSETS
 #include "kengine_n64_sound_assets.h"
+#include "kengine_n64_pcm.h"
 #endif
 #ifdef KENGINE_N64_WORLD_MESH
 #include "kengine_n64_world_mesh.h"
@@ -113,7 +114,11 @@ int kengine_n64_vsnprintf_o64(char* destination, size_t capacity,
 #define STICK_DEADZONE 20
 
 #define KENGINE_AUDIO_SAMPLE_RATE 22050
+#ifdef KENGINE_N64_USE_GL
+#define KENGINE_AUDIO_NUM_CHANNELS 8
+#else
 #define KENGINE_AUDIO_NUM_CHANNELS 4
+#endif
 #define KENGINE_AUDIO_MUSIC_CHANNEL 0
 #define KENGINE_AUDIO_FIRST_SOUND_CHANNEL 1
 #define KENGINE_PERF_OVERLAY_X 4
@@ -132,13 +137,7 @@ static void kengine_pcm_read(void* ctx, samplebuffer_t* sbuf, int wpos, int wlen
     (void)seeking;
     kengine_pcm_wave_t* pcm = (kengine_pcm_wave_t*)ctx;
     int16_t* dest = (int16_t*)samplebuffer_append(sbuf, wlen);
-    for (int i = 0; i < wlen; i++) {
-        int idx = wpos + i;
-        if (pcm->wave.loop_len > 0 && pcm->num_samples > 0) {
-            idx %= pcm->num_samples;
-        }
-        dest[i] = idx < pcm->num_samples ? pcm->samples[idx] : 0;
-    }
+    kengine_copy_pcm(dest, wlen, pcm->samples, pcm->num_samples, wpos, pcm->wave.loop_len > 0);
 }
 
 static kengine_pcm_wave_t g_sound_waves[KENGINE_AUDIO_NUM_CHANNELS];
@@ -201,13 +200,24 @@ static bool kengine_play_audio_asset(int asset_id, int channel, int volume, bool
     return true;
 }
 
+#ifdef KENGINE_N64_USE_GL
+static int kengine_voice_remaining(int ch) {
+    if (!mixer_ch_playing(ch)) return 0;
+    return g_sound_waves[ch].num_samples - (int)mixer_ch_get_pos(ch);
+}
+#endif
+
 static void kengine_play_sound(int asset_id, int volume) {
+#ifdef KENGINE_N64_USE_GL
+    int ch = kengine_voice(KENGINE_AUDIO_NUM_CHANNELS, kengine_voice_remaining);
+#else
     static int next_channel = KENGINE_AUDIO_FIRST_SOUND_CHANNEL;
     int ch = next_channel;
     next_channel++;
     if (next_channel >= KENGINE_AUDIO_NUM_CHANNELS) {
         next_channel = KENGINE_AUDIO_FIRST_SOUND_CHANNEL;
     }
+#endif
 
     kengine_play_audio_asset(asset_id, ch, volume, false, "kengine_sfx");
 }
@@ -1816,6 +1826,13 @@ int main(void) {
         uint32_t phase_end = TICKS_READ();
         timing.kotlin_us = elapsed_us(phase_start, phase_end);
 
+#if defined(KENGINE_N64_USE_GL) && defined(KENGINE_N64_SOUND_ASSETS)
+        // A slow update or a wait for display_get can consume a buffer. Feed
+        // the mixer before starting the next uninterruptible GL recording.
+        if (audio_count > 0) execute_audio_commands(audio_commands, audio_count);
+        kengine_fill_audio();
+#endif
+
         phase_start = phase_end;
 
 #if defined(KENGINE_N64_USE_GL) && defined(KENGINE_N64_WORLD_MESH)
@@ -1925,11 +1942,10 @@ int main(void) {
 
         phase_start = phase_end;
 #ifdef KENGINE_N64_SOUND_ASSETS
-        if (audio_count > 0) {
-            execute_audio_commands(audio_commands, audio_count);
-        }
 #ifdef KENGINE_N64_USE_GL
         kengine_fill_audio();
+#else
+        if (audio_count > 0) execute_audio_commands(audio_commands, audio_count);
 #endif
 #endif
         frame++;

@@ -1376,6 +1376,7 @@ fun registerGameBuildTasks(
         inputs.file(kotlinApiHeader)
         inputs.file(file("src/main/c/main.c"))
         inputs.file(file("src/main/c/kengine_n64_clock.h"))
+        inputs.file(file("src/main/c/kengine_n64_pcm.h"))
         inputs.property("hostFlags", hostFlags)
         inputs.file(file("src/main/c/kengine_n64_world_mesh_types.h"))
         inputs.file(file("src/main/c/kengine_n64_rooms.h"))
@@ -1397,6 +1398,7 @@ fun registerGameBuildTasks(
 
             file("src/main/c/main.c").copyTo(staging.resolve("src/main.c"), overwrite = true)
             file("src/main/c/kengine_n64_clock.h").copyTo(staging.resolve("src/kengine_n64_clock.h"), overwrite = true)
+            file("src/main/c/kengine_n64_pcm.h").copyTo(staging.resolve("src/kengine_n64_pcm.h"), overwrite = true)
             file("src/main/c/kengine_n64_rooms.h").copyTo(staging.resolve("src/kengine_n64_rooms.h"), overwrite = true)
             file("src/main/c/kengine_n64_world_mesh_types.h").copyTo(
                 staging.resolve("src/kengine_n64_world_mesh_types.h"),
@@ -1521,6 +1523,7 @@ fun registerGameBuildTasks(
 
         inputs.file(file("src/main/c/main.c"))
         inputs.file(file("src/main/c/kengine_n64_clock.h"))
+        inputs.file(file("src/main/c/kengine_n64_pcm.h"))
         inputs.property("hostFlags", hostFlags)
         inputs.file(file("src/main/c/kengine_n64_world_mesh_types.h"))
         inputs.file(kotlinApiHeader)

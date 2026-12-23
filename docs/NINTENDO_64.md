@@ -88,10 +88,13 @@ skip the remaining overdue ticks. Detect button edges in `update` using the
 previous mask. The overlay reports presented frames per second, so a 30 FPS
 scene can still advance the simulation at 60 Hz.
 
-For GL games with sound, the host fills available audio buffers between scenes
-and during long waits. This keeps the mixer's RSP work out of display list
-recording. Avoid long blocking work in a scene because it can drain the buffers.
-Other games keep the audio interrupt callback.
+For GL games with sound, the host submits audio commands and fills available
+buffers before recording a scene, after rendering and during long waits. This
+keeps the mixer's RSP work outside display list recording. Avoid blocking
+during a scene because it can drain the buffers. Channel zero sustains music.
+Notes and effects use seven more channels. The mixer prefers a free channel,
+then the sound closest to finishing. Other games keep the audio interrupt
+callback and three rotating channels for effects.
 
 ### Streaming rooms and keeping shared meshes
 

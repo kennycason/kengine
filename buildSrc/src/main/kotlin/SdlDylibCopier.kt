@@ -63,15 +63,13 @@ class SdlDylibCopier(private val project: Project) {
             else -> listOf("SDL3", "SDL3_image", "SDL3_mixer", "SDL3_ttf")
         }
 
-        val libsToCopy = libBaseNames.map { resolveLib(it) }
-
         val nativeBinDir = "${project.buildDir}/${KengineHostTarget.binPath()}"
         val libTargetDirs = listOf(
             "$nativeBinDir/Frameworks",
             "$nativeBinDir/debugExecutable/Frameworks",
             "$nativeBinDir/debugTest/Frameworks"
         )
-        registerCopyTasks(project, libsToCopy, libTargetDirs)
+        registerCopyTasks(project, libBaseNames, libTargetDirs)
     }
 
     private fun registerCopyTasks(
@@ -79,8 +77,10 @@ class SdlDylibCopier(private val project: Project) {
         libsToCopy: List<String>,
         libTargetDirs: List<String>
     ) {
-        libsToCopy.forEach { libPath ->
-            val libName = libPath.substringAfterLast("/").substringAfterLast("\\")
+        // Only native test tasks need these files. Configuring an unrelated module
+        // (e.g. Setup on Debian) must not require the mixer or networking SDKs.
+        libsToCopy.forEach { libName ->
+            val libPath = project.provider { resolveLib(libName) }
 
             libTargetDirs.forEach { toDir ->
                 val targetDir = toDir.substringAfter("${project.buildDir}/${KengineHostTarget.binPath()}/")
@@ -94,10 +94,11 @@ class SdlDylibCopier(private val project: Project) {
                         into(toDir)
 
                         doFirst {
-                            println("[${project.name}] Copying $libPath to $toDir")
+                            val source = File(libPath.get())
+                            println("[${project.name}] Copying $source to $toDir")
                             project.mkdir(toDir)
 
-                            val targetFile = project.file("$toDir/$libName")
+                            val targetFile = project.file("$toDir/${source.name}")
                             if (targetFile.exists()) {
                                 targetFile.delete()
                             }
@@ -115,8 +116,7 @@ class SdlDylibCopier(private val project: Project) {
 
         project.tasks.named("${KengineHostTarget.name}Test") {
             dependsOn(
-                libsToCopy.flatMap { libPath ->
-                    val libName = libPath.substringAfterLast("/").substringAfterLast("\\")
+                libsToCopy.flatMap { libName ->
                     libTargetDirs.map { toDir ->
                         val targetDir = toDir.substringAfter("${project.buildDir}/${KengineHostTarget.binPath()}/")
                         generateTaskName(project, libName, targetDir)
@@ -128,14 +128,7 @@ class SdlDylibCopier(private val project: Project) {
 
     private fun generateTaskName(project: Project, libName: String, targetDir: String): String {
         val moduleName = project.name.capitalize()
-        val prefix = libName
-            .removePrefix("lib")
-            .removeSuffix(".0.dylib")
-            .removeSuffix(".dylib")
-            .removeSuffix(".so.0")
-            .removeSuffix(".so")
-            .removeSuffix(".dll")
-            .capitalize()
+        val prefix = libName.capitalize()
         return if (targetDir.contains("debugTest"))
             "copy${moduleName}${prefix}ToDebugTestFrameworks"
         else

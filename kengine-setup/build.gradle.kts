@@ -11,22 +11,31 @@ kotlin {
     jvm()
     sourceSets.commonTest.dependencies { implementation(kotlin("test")) }
 
-    if (KengineHostTarget.name == "macosArm64") {
-        macosArm64 {
-            binaries.executable {
-                entryPoint = "main"
-                val ttf = providers.gradleProperty("kengine.setup.ttf").orNull
-                if (ttf != null) {
-                    // Release ZIPs link the vendored font library. Setup uses no image codecs.
-                    linkTaskProvider.configure { inputs.file(ttf) }
-                    linkerOpts(PlatformConfig.libPathOpts + listOf("-lSDL3", ttf) + PlatformConfig.macFrameworks)
-                } else {
-                    linkerOpts(PlatformConfig.sharedLibLinkerOpts("SDL3", "SDL3_image", "SDL3_ttf"))
-                }
+    val desktop = when (KengineHostTarget.name) {
+        "macosArm64" -> macosArm64()
+        "linuxX64" -> linuxX64()
+        else -> null
+    }
+    if (desktop != null) {
+        desktop.binaries.executable {
+            entryPoint = "main"
+            val ttf = providers.gradleProperty("kengine.setup.ttf").orNull
+            if (desktop.name == "macosArm64" && ttf != null) {
+                // Release ZIPs link the vendored font library. Setup uses no image codecs.
+                linkTaskProvider.configure { inputs.file(ttf) }
+                linkerOpts(PlatformConfig.libPathOpts + listOf("-lSDL3", ttf) + PlatformConfig.macFrameworks)
+            } else {
+                linkerOpts(PlatformConfig.sharedLibLinkerOpts("SDL3", "SDL3_image", "SDL3_ttf"))
             }
         }
-        sourceSets.getByName("macosArm64Main").dependencies {
-            implementation(project(":kengine"))
+        sourceSets.getByName("${desktop.name}Main") {
+            kotlin.srcDir("src/nativeMain/kotlin")
+            dependencies { implementation(project(":kengine")) }
+        }
+        tasks.register("run") {
+            group = "application"
+            description = "Open Kengine Setup."
+            dependsOn("runDebugExecutable${KengineHostTarget.taskSuffix}")
         }
     }
 }
@@ -41,9 +50,4 @@ tasks.named<Test>("jvmTest") {
 
 if (KengineHostTarget.name == "macosArm64") {
     apply(plugin = "kengine.packaging")
-    tasks.register("run") {
-        group = "application"
-        description = "Open Kengine Setup on Apple Silicon."
-        dependsOn("runDebugExecutableMacosArm64")
-    }
 }

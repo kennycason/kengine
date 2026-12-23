@@ -364,8 +364,9 @@ comparison. Actual ROM size, RAM savings, sound quality and decoding costs
 require integration. Try DragonFS with [WAV64 full streaming](https://github.com/DragonMinded/libdragon/blob/69d432683cfed9f572fda927fb93053c0f6d8945/include/wav64.h)
 for music first. Keep a short effect resident if latency benefits. Verify loop
 seams, three simultaneous effects, underruns and RSP contention during 3D.
-The current PCM loop also performs modulo per sample. If retaining it, compare
-contiguous copies split at the wrap boundary.
+The resident [PCM reader](../kengine-n64/src/main/c/kengine_n64_pcm.h)
+copies contiguous spans up to the wrap boundary and pads one-shots with
+silence. Compare the compressed decoder against this baseline.
 
 For sprites, `draw_sprite` currently scales RGBA8888 on the CPU per pixel and
 drops alpha below 128. Boxxle's sheet occupies 65,536 bytes. An RGBA16 version
