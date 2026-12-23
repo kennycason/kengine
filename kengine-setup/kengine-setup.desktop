@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Kengine Setup
+Comment=Create a Kotlin game with Kengine
+Exec=kengine-setup
+Icon=kengine-setup
+Terminal=false
+Categories=Development;

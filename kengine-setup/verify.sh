@@ -1,5 +1,5 @@
 #!/bin/sh
-# End-to-end Apple Silicon check. Combine console and GPU checks, then pass Gradle flags.
+# End-to-end desktop check. Pass Gradle flags after the Setup options.
 set -eu
 cd "$(dirname "$0")/.."
 root=$PWD
@@ -20,8 +20,30 @@ while [ "$#" -gt 0 ]; do
     shift
 done
 
+games="lake-run sun-court star-port star-field"
+case "$(uname -s)-$(uname -m)" in
+    Darwin-arm64)
+        compile_c() { xcrun --sdk macosx clang "$@"; }
+        target=macosArm64
+        suffix=MacosArm64
+        games="$games star-board"
+        ;;
+    Linux-x86_64)
+        compile_c() { cc "$@"; }
+        target=linuxX64
+        suffix=LinuxX64
+        if [ "$gpu" = true ] || [ "$replay" = true ]; then
+            echo "--gpu and --replay require Apple Silicon." >&2
+            exit 1
+        fi
+        ;;
+    *) echo "Setup requires Apple Silicon or Linux x86-64." >&2; exit 1 ;;
+esac
+
 work=$(mktemp -d "${TMPDIR:-/tmp}/Kengine test.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT
+home="$work/Home"
+original_home=$HOME
 if [ "$release" = true ]; then
     if [ "$rom" = true ] || [ "$switch" = true ]; then
         echo "Console toolchains are configured in the source checkout. Omit --release." >&2
@@ -29,33 +51,49 @@ if [ "$release" = true ]; then
     fi
     ./gradlew :kengine-core:jvmTest :kengine-setup:jvmTest "$@"
     revision=$(git rev-parse HEAD)
-    (
-        cd kengine-setup/build/release
+    if [ "$target" = linuxX64 ]; then
+        deb=Kengine-Setup-linux-amd64.deb
+        app="$work/extracted"
+        (
+            cd kengine-setup/build/release
+            sha256sum -c "$deb.sha256"
+            test "$(dpkg-deb -f "$deb" Package)" = kengine-setup
+            test "$(dpkg-deb -f "$deb" Architecture)" = amd64
+            dpkg-deb -x "$deb" "$app"
+        )
+        desktop-file-validate "$app/usr/share/applications/kengine-setup.desktop"
+        test -s "$app/usr/share/icons/hicolor/256x256/apps/kengine-setup.png"
+        setup="$app/usr/bin/kengine-setup"
+        export HOME="$home"
+    else
         zip=Kengine-Setup-macos-arm64.zip
-        shasum -a 256 -c "$zip.sha256"
-        ditto -x -k "$zip" "$work"
-    )
-    app="$work/Kengine Setup.app"
-    codesign --verify --deep --strict "$app"
-    setup="$app/Contents/MacOS/kengine-setup"
-    # Give Foundation a disposable home, with no existing engine or compiler settings.
-    export CFFIXED_USER_HOME="$work/Home"
-    mkdir "$CFFIXED_USER_HOME"
+        (
+            cd kengine-setup/build/release
+            shasum -a 256 -c "$zip.sha256"
+            ditto -x -k "$zip" "$work"
+        )
+        app="$work/Kengine Setup.app"
+        codesign --verify --deep --strict "$app"
+        setup="$app/Contents/MacOS/kengine-setup"
+        export CFFIXED_USER_HOME="$home"
+    fi
+    mkdir "$home"
 else
-    ./gradlew :kengine-core:jvmTest :kengine-setup:jvmTest :kengine-setup:linkDebugExecutableMacosArm64 "$@"
-    setup="$root/kengine-setup/build/bin/macosArm64/debugExecutable/kengine-setup.kexe"
+    ./gradlew :kengine-core:jvmTest :kengine-setup:jvmTest ":kengine-setup:linkDebugExecutable$suffix" "$@"
+    setup="$root/kengine-setup/build/bin/$target/debugExecutable/kengine-setup.kexe"
 fi
-xcrun --sdk macosx clang -std=c11 -Wall -Wextra -Werror -Ikengine-n64/src/main/c kengine-n64/src/test/c/rooms_test.c -o "$work/rooms-test"
+compile_c -std=c11 -Wall -Wextra -Werror -Ikengine-n64/src/main/c kengine-n64/src/test/c/rooms_test.c -o "$work/rooms-test"
 "$work/rooms-test"
 cd "$work"
 SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy "$setup" --smoke
 if [ "$release" = true ]; then
-    engine="$CFFIXED_USER_HOME/.kengine/engines/$revision/kengine"
+    engine="$home/.kengine/engines/$revision/kengine"
     test -x "$engine/gradlew"
     test ! -e "$engine/kengine-kotlin/local.properties"
     echo preserve > "$engine/kengine-kotlin/local.properties"
     "$setup" new "Home Game" --no-n64
-    test "$(cat "$CFFIXED_USER_HOME/home-game/kengine.local")" -ef "$engine"
+    game_engine=$(cat "$home/home-game/kengine.local")
+    test "$(cd "$game_engine" && pwd -P)" = "$(cd "$engine" && pwd -P)"
     grep -qx preserve "$engine/kengine-kotlin/local.properties"
 fi
 "$setup" new "Lake Run" --parent . --package dev.example.lake
@@ -81,28 +119,34 @@ test ! -e clouds/n64.init.gradle.kts
 
 "$setup" new "Star Port" --switch --parent .
 "$setup" new "Star Field" --desktop-2d --parent .
-"$setup" new "Star Board" --desktop-3d --parent .
+if [ "$target" = macosArm64 ]; then
+    "$setup" new "Star Board" --desktop-3d --parent .
+else
+    if "$setup" new "Star Board" --desktop-3d --parent .; then exit 1; fi
+    test ! -e star-board
+fi
 
 if [ "$release" = true ]; then
     unset CFFIXED_USER_HOME
+    export HOME="$original_home"
     # A generated game must still build after the downloaded app is removed.
     rm -rf "$app"
 fi
 
-for game in lake-run sun-court star-port star-field star-board; do
+for game in $games; do
     cd "$work/$game"
     if [ "$game" = sun-court ]; then
         title="Sun Court"
-        ./gradlew bakeRoom jvmTest linkDebugExecutableMacosArm64 "$@"
+        ./gradlew bakeRoom jvmTest "linkDebugExecutable$suffix" "$@"
         header=build/generated/n64/kengine_n64_world_mesh.h
         pack=build/generated/n64/rooms.bin
         test -s "$header"
         test -s "$pack"
     else
         title="Lake Run"
-        ./gradlew jvmTest linkDebugExecutableMacosArm64 "$@"
+        ./gradlew jvmTest "linkDebugExecutable$suffix" "$@"
     fi
-    executable="./build/bin/macosArm64/debugExecutable/$game.kexe"
+    executable="./build/bin/$target/debugExecutable/$game.kexe"
     if [ "$game" = star-board ]; then
         if [ "$gpu" = true ]; then "$executable" --smoke; fi
     else

@@ -8,6 +8,7 @@ on:
       - 'kengine-setup/**'
       - 'docs/examples/first-frame/**'
       - 'packaging/kengine.icns'
+      - 'packaging/kengine.png'
       - 'sdl3/SDL_ttf'
       - 'gradle/**'
       - 'gradlew*'
@@ -24,7 +25,7 @@ permissions:
   contents: read
 
 jobs:
-  build:
+  build-macos:
     name: Build and test the Apple Silicon download
     runs-on: macos-15
     timeout-minutes: 45
@@ -65,9 +66,48 @@ jobs:
           if-no-files-found: error
           compression-level: 0
 
+  build-linux:
+    name: Build and test the Debian amd64 download
+    runs-on: ubuntu-latest
+    container: debian:trixie
+    timeout-minutes: 45
+    steps:
+      - name: Install build and test dependencies
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends git ca-certificates gcc dpkg-dev \
+            openjdk-21-jdk-headless libsdl3-dev libsdl3-image-dev libsdl3-ttf-dev \
+            fonts-liberation xdg-utils desktop-file-utils
+
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Package Kengine Setup
+        shell: bash
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          if [[ "$GITHUB_REF" == refs/tags/kengine-setup-v* ]]; then
+            ./kengine-setup/package-deb.sh "${GITHUB_REF_NAME#kengine-setup-v}"
+          else
+            ./kengine-setup/package-deb.sh
+          fi
+
+      - name: Verify the extracted package and build all four Linux starters
+        run: ./kengine-setup/verify.sh --release
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Kengine-Setup-linux-amd64
+          path: |
+            kengine-setup/build/release/Kengine-Setup-linux-amd64.deb
+            kengine-setup/build/release/Kengine-Setup-linux-amd64.deb.sha256
+          if-no-files-found: error
+          compression-level: 0
+
   release:
     name: Publish Kengine Setup
-    needs: build
+    needs: [build-macos, build-linux]
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/kengine-setup-v')
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -76,21 +116,28 @@ jobs:
     steps:
       - uses: actions/download-artifact@v8
         with:
-          name: Kengine-Setup-macos-arm64
+          pattern: Kengine-Setup-*
+          merge-multiple: true
 
-      - name: Publish verified ZIP and checksum
+      - name: Publish verified downloads and checksums
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
           zip=Kengine-Setup-macos-arm64.zip
-          sha256sum --check "$zip.sha256"
-          gh release create "$GITHUB_REF_NAME" "$zip" "$zip.sha256" \
+          deb=Kengine-Setup-linux-amd64.deb
+          sha256sum --check "$zip.sha256" "$deb.sha256"
+          gh release create "$GITHUB_REF_NAME" "$zip" "$zip.sha256" "$deb" "$deb.sha256" \
             --verify-tag --latest --title "Kengine Setup ${GITHUB_REF_NAME#kengine-setup-v}" --notes-file - <<NOTES
           [Download Kengine Setup for Apple Silicon]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/$zip) · macOS 15 or later
 
           Unzip the download, drag **Kengine Setup** into **Applications** and open it.
           The app is ad-hoc signed and has no Apple notarization. If macOS blocks a trusted download, use **System Settings → Privacy & Security → Open Anyway**.
+
+          [Download Kengine Setup for Linux]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/$deb) · Debian 13 (amd64)
+
+          Run \`sudo apt install ./$deb\` in the download folder, then open **Kengine Setup** or run \`kengine-setup\`.
+          Linux includes Portable 2D, N64 3D, Switch and Desktop 2D. Desktop 3D requires Metal on macOS.
 
           [Install the tools to build your first game]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/kengine-setup/README.md#run-your-game).
           NOTES
