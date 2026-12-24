@@ -8,6 +8,7 @@ import platform.posix.*
 import sdl3.SDL_KMOD_GUI
 
 internal val host = DesktopHost.MAC
+internal val monoFont = host.monoFont
 internal const val regularFont = "/System/Library/Fonts/Supplemental/Arial.ttf"
 internal const val boldFont = "/System/Library/Fonts/Supplemental/Arial Bold.ttf"
 internal const val openLabel = "Show in Finder"

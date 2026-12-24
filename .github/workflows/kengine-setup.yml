@@ -105,9 +105,53 @@ jobs:
           if-no-files-found: error
           compression-level: 0
 
+  build-windows:
+    name: Build and test the Windows x64 download
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+
+      - name: Fetch license texts for the SDL_ttf dependencies
+        run: |
+          git submodule update --init --depth 1 sdl3/SDL_ttf
+          git -C sdl3/SDL_ttf submodule update --init --depth 1 \
+            external/freetype external/harfbuzz external/plutovg external/plutosvg
+
+      - name: Package Kengine Setup
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/kengine-setup-v* ]]; then
+            ./kengine-setup/package-windows.sh "${GITHUB_REF_NAME#kengine-setup-v}"
+          else
+            ./kengine-setup/package-windows.sh
+          fi
+
+      - name: Verify the extracted app and build all four Windows starters
+        run: ./kengine-setup/verify.sh --release
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Kengine-Setup-windows-x64
+          path: |
+            kengine-setup/build/release/Kengine-Setup-windows-x64.zip
+            kengine-setup/build/release/Kengine-Setup-windows-x64.zip.sha256
+          if-no-files-found: error
+          compression-level: 0
+
   release:
     name: Publish Kengine Setup
-    needs: [build-macos, build-linux]
+    needs: [build-macos, build-linux, build-windows]
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/kengine-setup-v')
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -126,8 +170,9 @@ jobs:
         run: |
           zip=Kengine-Setup-macos-arm64.zip
           deb=Kengine-Setup-linux-amd64.deb
-          sha256sum --check "$zip.sha256" "$deb.sha256"
-          gh release create "$GITHUB_REF_NAME" "$zip" "$zip.sha256" "$deb" "$deb.sha256" \
+          windows=Kengine-Setup-windows-x64.zip
+          sha256sum --check "$zip.sha256" "$deb.sha256" "$windows.sha256"
+          gh release create "$GITHUB_REF_NAME" "$zip" "$zip.sha256" "$deb" "$deb.sha256" "$windows" "$windows.sha256" \
             --verify-tag --latest --title "Kengine Setup ${GITHUB_REF_NAME#kengine-setup-v}" --notes-file - <<NOTES
           [Download Kengine Setup for Apple Silicon]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/$zip) · macOS 15 or later
 
@@ -137,7 +182,10 @@ jobs:
           [Download Kengine Setup for Linux]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/$deb) · Debian 13 (amd64)
 
           Run \`sudo apt install ./$deb\` in the download folder, then open **Kengine Setup** or run \`kengine-setup\`.
-          Linux includes Portable 2D, N64 3D, Switch and Desktop 2D. Desktop 3D requires Metal on macOS.
+          [Download Kengine Setup for Windows]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/$windows) · Windows 10 or 11 (x64)
+
+          Extract the ZIP and open \`kengine-setup.exe\` in the **Kengine Setup** folder.
+          Linux and Windows include Portable 2D, N64 3D, Switch and Desktop 2D. Desktop 3D requires Metal on macOS.
 
           [Install the tools to build your first game]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/kengine-setup/README.md#run-your-game).
           NOTES

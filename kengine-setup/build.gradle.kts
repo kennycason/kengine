@@ -14,6 +14,7 @@ kotlin {
     val desktop = when (KengineHostTarget.name) {
         "macosArm64" -> macosArm64()
         "linuxX64" -> linuxX64()
+        "mingwX64" -> mingwX64()
         else -> null
     }
     if (desktop != null) {
@@ -24,6 +25,8 @@ kotlin {
                 // Release ZIPs link the vendored font library. Setup uses no image codecs.
                 linkTaskProvider.configure { inputs.file(ttf) }
                 linkerOpts(PlatformConfig.libPathOpts + listOf("-lSDL3", ttf) + PlatformConfig.macFrameworks)
+            } else if (desktop.name == "mingwX64") {
+                linkerOpts(PlatformConfig.sharedLibLinkerOpts("SDL3", "SDL3_ttf"))
             } else {
                 // Keep unused libraries (notably SDL_image) out of the Debian runtime dependencies.
                 if (desktop.name == "linuxX64") linkerOpts("-Wl,--as-needed")
@@ -32,6 +35,7 @@ kotlin {
         }
         sourceSets.getByName("${desktop.name}Main") {
             kotlin.srcDir("src/nativeMain/kotlin")
+            if (desktop.name != "mingwX64") kotlin.srcDir("src/unixMain/kotlin")
             dependencies { implementation(project(":kengine")) }
         }
         tasks.register("run") {

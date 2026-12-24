@@ -4,9 +4,8 @@ import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.toKString
 import sdl3.SDL_GetBasePath
 import sdl3.SDL_GetCurrentDirectory
+import sdl3.SDL_GetPathInfo
 import sdl3.SDL_free
-import platform.posix.F_OK
-import platform.posix.access
 
 object File {
     private val cachedAssetBasePath: String by lazy { resolveAssetBasePath() }
@@ -21,9 +20,7 @@ object File {
         }
     }
 
-    fun isExist(path: String): Boolean {
-        return access(path, F_OK) == 0
-    }
+    fun isExist(path: String): Boolean = SDL_GetPathInfo(path, null)
 
     fun assetBasePath(): String = cachedAssetBasePath
 
@@ -67,7 +64,9 @@ object File {
     }
 
     fun resolveAssetPath(relativePath: String): String {
-        if (relativePath.startsWith("/")) return relativePath
+        val driveRooted = relativePath.length > 2 && relativePath[1] == ':' &&
+            (relativePath[2] == '\\' || relativePath[2] == '/')
+        if (relativePath.startsWith('/') || relativePath.startsWith("\\\\") || driveRooted) return relativePath
         return "${assetBasePath()}/$relativePath"
     }
 

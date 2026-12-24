@@ -80,6 +80,38 @@ class ProjectTest {
         }
     }
 
+    @Test fun windowsProjectsBuildWithMingwAndUseTheCorrectShell() {
+        val host = DesktopHost.WINDOWS
+        assertEquals(DesktopHost.LINUX.starters, host.starters)
+        for (starter in host.starters) {
+            val project = Project("Star Lane", starter = starter)
+            val files = project.render(host, ::read)
+            assertContains(files.getValue("build.gradle.kts"), "mingwX64Main.dependencies")
+            assertContains(files.getValue("build.gradle.kts"), "KENGINE_DEPENDENCY_ROOT")
+            assertTrue("src/mingwX64Main/kotlin/Main.kt" in files)
+            assertContains(files.getValue("README.md"), ".\\gradlew.bat jvmTest runDebugExecutableMingwX64")
+            project.console?.let { target ->
+                val script = files.getValue("build-$target.sh")
+                assertContains(script, "exec sh")
+                assertContains(script, "cygpath -am")
+            }
+            assertFalse(files.values.any { "macosArm64" in it || "/System/Library/Fonts/" in it })
+        }
+        val desktop = Project("Star Lane", starter = Starter.DESKTOP_2D).render(host, ::read)
+        assertContains(desktop.getValue("src/mingwX64Main/kotlin/Main.kt"), "desktopMonoFont()")
+        assertContains(desktop.getValue("src/mingwX64Main/kotlin/DesktopFont.kt"), "consola.ttf")
+        assertContains(host.desktopCommandIn("C:/Kenny's Games/star-lane"), "Set-Location -LiteralPath 'C:/Kenny''s Games/star-lane'")
+        assertEquals("C:/", host.parentDirectory(host.normalizePath("C:\\kengine")))
+    }
+
+    @Test fun windowsRejectsDeviceNamesBeforeReadingTemplates() {
+        val host = DesktopHost.WINDOWS
+        for (name in listOf("CON", "Prn", "Aux", "Nul", "COM1", "Lpt9")) {
+            assertFailsWith<IllegalArgumentException> { Project(name).render(host) { fail(it) } }
+        }
+        assertNull(Project("Com10").problem(host))
+    }
+
     @Test fun typingReplacesTheSelectedRange() {
         val field = TextField("Star Lane")
         field.selectAll()

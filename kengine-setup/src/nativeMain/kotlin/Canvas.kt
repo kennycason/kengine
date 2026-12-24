@@ -25,8 +25,8 @@ internal class Canvas(private val game: GameContext) {
     private val button = face(boldFont, 17)
     private val regular = face(regularFont, 16)
     private val small = face(regularFont, 14)
-    private val mono = face(host.monoFont, 14)
-    private val code = face(host.monoFont, 16)
+    private val mono = face(monoFont, 14)
+    private val code = face(monoFont, 16)
     private val advance = code.measureTextWidth("0")
     private val capacity = (titleBox.width - 32) / advance
     private val textX = titleBox.x + 16
@@ -136,15 +136,20 @@ internal class Canvas(private val game: GameContext) {
                 Box(if (n64) 809 else 788, 402, 19, 18).fill(paper)
             }
 
-            val issue = error ?: project.problem()
+            val issue = error ?: project.problem(host)
             if (issue != null) small.text(small.fit(issue, 480), 368, 475, 0xb12643ffu)
-            submitBox.action("Create project", project.problem() == null)
+            submitBox.action("Create project", project.problem(host) == null)
         } else {
             heading.text("Project created", 368, 47)
             regular.text("Open your new folder in IntelliJ or run it from Terminal.", 368, 98, muted)
             mono.text(mono.fit(destination, 478), 368, 142, accent)
             label.text("Copy a command", 368, 203)
-            small.text("Each command changes to your game folder first.", 368, 229, muted)
+            val shellHint = if (host == DesktopHost.WINDOWS && project.console != null) {
+                "Use PowerShell for desktop and MSYS2 or Git Bash for console."
+            } else {
+                "Each command changes to your game folder first."
+            }
+            small.text(shellHint, 368, 229, muted)
             fun Box.command(value: String) {
                 fill(if (hover()) 0xd9deefffu else 0xe6eaf6ffu)
                 mono.text(value, 380, this.y + 17)

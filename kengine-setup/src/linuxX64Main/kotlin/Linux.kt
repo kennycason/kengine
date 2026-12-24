@@ -8,6 +8,7 @@ import platform.posix.*
 import sdl3.*
 
 internal val host = DesktopHost.LINUX
+internal val monoFont = host.monoFont
 internal const val regularFont = "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf"
 internal const val boldFont = "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf"
 internal const val openLabel = "Open folder"
@@ -45,38 +46,5 @@ internal fun publish(source: String, destination: String): Boolean = memScoped {
 
 internal fun showFolder(path: String) = runProgram("/usr/bin/xdg-open", path)
 internal fun copy(text: String) = SDL_SetClipboardText(text)
-internal fun paste(): String? {
-    val data = SDL_GetClipboardText() ?: return null
-    return try { data.toKString() } finally { SDL_free(data) }
-}
-
-private class FolderRequest(val window: SetupWindow) {
-    var failed = false
-    var path: String? = null
-
-    fun finish() {
-        if (failed) {
-            window.error = "Cannot open folder chooser. Check your desktop portal."
-        } else {
-            // A cancelled Zenity dialog can return a single empty string.
-            window.directory = path?.takeIf { it.isNotEmpty() } ?: return
-            window.error = null
-        }
-    }
-}
-
-internal fun SetupWindow.pickDirectory() {
-    val request = StableRef.create(FolderRequest(this))
-    SDL_ShowOpenFolderDialog(staticCFunction { data, paths, _ ->
-        // SDL can deliver the dialog result on a worker thread. Copy the
-        // selected path before returning and only edit the form on the UI thread.
-        val ref = data!!.asStableRef<FolderRequest>()
-        ref.get().failed = paths == null
-        ref.get().path = paths?.get(0)?.toKString()
-        if (!SDL_RunOnMainThread(staticCFunction { ptr ->
-            val result = ptr!!.asStableRef<FolderRequest>()
-            result.get().finish()
-            result.dispose()
-        }, data, false)) ref.dispose()
-    }, request.asCPointer(), context.sdl.window, directory.trimEnd('/') + "/", false)
-}
+internal fun paste() = readSdlClipboard()
+internal fun SetupWindow.pickDirectory() = pickSdlFolder("Cannot open folder chooser. Check your desktop portal.")
