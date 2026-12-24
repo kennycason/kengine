@@ -205,14 +205,14 @@ for game in $games; do
     cd "$work/$game"
     if [ "$game" = sun-court ]; then
         title="Sun Court"
-        ./gradlew bakeRoom jvmTest "linkDebugExecutable$suffix" "$@"
+        sh ./gradlew bakeRoom jvmTest "linkDebugExecutable$suffix" "$@"
         header=build/generated/n64/kengine_n64_world_mesh.h
         pack=build/generated/n64/rooms.bin
         test -s "$header"
         test -s "$pack"
     else
         title="Lake Run"
-        ./gradlew jvmTest "linkDebugExecutable$suffix" "$@"
+        sh ./gradlew jvmTest "linkDebugExecutable$suffix" "$@"
     fi
     executable="./build/bin/$target/debugExecutable/$game.$extension"
     if [ "$game" = star-board ]; then

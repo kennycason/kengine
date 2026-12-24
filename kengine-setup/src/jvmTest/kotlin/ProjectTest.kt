@@ -90,7 +90,11 @@ class ProjectTest {
             assertContains(files.getValue("build.gradle.kts"), "KENGINE_DEPENDENCY_ROOT")
             assertTrue("src/mingwX64Main/kotlin/Main.kt" in files)
             assertContains(files.getValue("README.md"), ".\\gradlew.bat jvmTest runDebugExecutableMingwX64")
-            project.console?.let { assertTrue("build-$it.sh" in files) }
+            project.console?.let { target ->
+                val script = files.getValue("build-$target.sh")
+                assertContains(script, "exec sh")
+                assertContains(script, "cygpath -am")
+            }
             assertFalse(files.values.any { "macosArm64" in it || "/System/Library/Fonts/" in it })
         }
         val desktop = Project("Star Lane", starter = Starter.DESKTOP_2D).render(host, ::read)

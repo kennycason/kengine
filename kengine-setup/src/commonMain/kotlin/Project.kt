@@ -41,6 +41,8 @@ enum class DesktopHost(val label: String, val target: String, val monoFont: Stri
     } else {
         shellCommandIn(path, command)
     }
+
+    fun consoleCommand(target: String) = if (this == WINDOWS) "bash ./build-$target.sh" else "./build-$target.sh"
 }
 
 fun shellCommandIn(path: String, command: String) = "cd '${path.replace("'", "'\\''")}' && $command"
@@ -188,29 +190,36 @@ fun Project.render(host: DesktopHost, read: (String) -> String): Map<String, Str
                 .replace("n64.gradle.kts", "$target.gradle.kts")
                 .replace("firstFrameDir", "kengineGameDir")
                 .replace("first-frame-n64", artifact).replace("to/first-frame\"", "to/$slug\""))
-            put("build-$target.sh", consoleScript(target))
+            put("build-$target.sh", consoleScript(host, target))
         }
         put("README.md", readme(host))
     }
 }
 
-private fun Project.consoleScript(target: String) = """
-    #!/bin/sh
-    set -eu
-    CDPATH='' cd -- "$(dirname -- "$0")"
-    engine=../kengine
-    if [ -f kengine.local ]; then
-        IFS= read -r engine < kengine.local || [ -n "${'$'}engine" ]
-    fi
-    if [ ! -x "${'$'}engine/gradlew" ]; then
-        echo 'Put the path to your Kengine checkout in kengine.local.' >&2
-        exit 1
-    fi
-    ${if (room) "./gradlew bakeRoom \"$@\"" else ""}
-    exec "${'$'}engine/gradlew" -p "${'$'}engine" -I "${'$'}PWD/$target.init.gradle.kts" \
-        -PkengineGameDir="${'$'}PWD" -Pkengine.enableNintendo${if (switch) "Switch" else "64"}=true \
-        :games:$artifact:${if (switch) "buildSwitchNro" else "buildN64Z64"} "$@"
-""".trimIndent() + "\n"
+private fun Project.consoleScript(host: DesktopHost, target: String): String {
+    val windows = host == DesktopHost.WINDOWS
+    val wrapperTest = if (windows) "-f" else "-x"
+    val wrapperPrefix = if (windows) "sh " else ""
+    val gameDir = if (windows) """$(cygpath -am "${'$'}PWD")""" else "\$PWD"
+    return """
+        #!/bin/sh
+        set -eu
+        CDPATH='' cd -- "$(dirname -- "$0")"
+        engine=../kengine
+        if [ -f kengine.local ]; then
+            IFS= read -r engine < kengine.local || [ -n "${'$'}engine" ]
+        fi
+        if [ ! $wrapperTest "${'$'}engine/gradlew" ]; then
+            echo 'Put the path to your Kengine checkout in kengine.local.' >&2
+            exit 1
+        fi
+        ${if (room) "${wrapperPrefix}./gradlew bakeRoom \"$@\"" else ""}
+        game_dir="$gameDir"
+        exec $wrapperPrefix"${'$'}engine/gradlew" -p "${'$'}engine" -I "${'$'}game_dir/$target.init.gradle.kts" \
+            -PkengineGameDir="${'$'}game_dir" -Pkengine.enableNintendo${if (switch) "Switch" else "64"}=true \
+            :games:$artifact:${if (switch) "buildSwitchNro" else "buildN64Z64"} "$@"
+    """.trimIndent() + "\n"
+}
 
 private fun Project.readme(host: DesktopHost) = buildString {
     appendLine("# $title")
@@ -251,7 +260,7 @@ private fun Project.readme(host: DesktopHost) = buildString {
         appendLine("## Nintendo Switch")
         appendLine()
         appendLine("Follow the [Switch guide](https://github.com/kennycason/kengine/blob/main/docs/NINTENDO_SWITCH.md)")
-        appendLine("to configure devkitPro and the Kengine Kotlin fork. Run `./build-switch.sh`")
+        appendLine("to configure devkitPro and the Kengine Kotlin fork. Run `${host.consoleCommand("switch")}`")
         appendLine("to produce `build/switch/$artifact.nro`. Use the D-pad or stick to move and A to reset.")
         appendLine("The desktop preview and Switch share `src/commonMain/kotlin/SwitchGame.kt`.")
     }
@@ -261,7 +270,7 @@ private fun Project.readme(host: DesktopHost) = buildString {
         appendLine()
         appendLine("Follow the [N64 setup](https://github.com/kennycason/kengine/blob/main/docs/NINTENDO_64.md)")
         appendLine("in your engine checkout, including the compiler fork and Docker.")
-        appendLine("Run `./build-n64.sh` and open `build/n64/$artifact.z64` in ares.")
+        appendLine("Run `${host.consoleCommand("n64")}` and open `build/n64/$artifact.z64` in ares.")
         if (room) {
             appendLine("The 3D view uses the stick or D-pad, A to jump and Start to restart.")
             appendLine("Orbit with L/R or C-Left/C-Right. B faces north. Up follows the camera.")

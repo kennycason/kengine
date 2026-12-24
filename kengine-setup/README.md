@@ -122,6 +122,7 @@ $env:Path = "$env:KENGINE_DEPENDENCY_ROOT/bin;$env:Path"
 The SDL download is shared by games that use the same engine copy.
 In a new PowerShell session, set the two environment variables again before
 running the Gradle wrapper. Use MSYS2 or Git Bash to run the console scripts.
+Start them with `bash ./build-n64.sh` or `bash ./build-switch.sh`.
 
 **Debian 13 amd64** requires the SDL development headers and a JDK.
 Install these once, then run the second command in your game folder.

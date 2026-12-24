@@ -90,7 +90,7 @@ internal class SetupWindow(val context: GameContext, private val checkout: Check
     var created: String? = null
     var copied: Box? = null
     val desktopCommand = host.command
-    val romCommand get() = "./build-${project.console}.sh"
+    val romCommand get() = project.console?.let(host::consoleCommand).orEmpty()
 
     init { title.selectAll() }
 
