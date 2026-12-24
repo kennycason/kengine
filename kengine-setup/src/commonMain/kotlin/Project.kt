@@ -2,6 +2,7 @@ package setup
 
 private val titlePattern = Regex("[A-Za-z][A-Za-z0-9]*([ -][A-Za-z0-9]+)*")
 private val identifier = Regex("[a-z][a-z0-9_]*")
+private val windowsDeviceName = Regex("con|prn|aux|nul|com[1-9]|lpt[1-9]")
 private val reserved = setOf(
     "as", "break", "class", "continue", "do", "else", "false", "for", "fun", "if",
     "in", "interface", "is", "null", "object", "package", "return", "super", "this",
@@ -18,11 +19,31 @@ enum class Starter(val label: String, val flag: String) {
 
 enum class DesktopHost(val label: String, val target: String, val monoFont: String) {
     MAC("macOS", "macosArm64", "/System/Library/Fonts/Menlo.ttc"),
-    LINUX("Linux", "linuxX64", "/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf");
+    LINUX("Linux", "linuxX64", "/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf"),
+    WINDOWS("Windows", "mingwX64", "consola.ttf");
 
-    val command = "./gradlew jvmTest runDebugExecutable${target.replaceFirstChar { it.uppercase() }}"
+    val command: String
+        get() {
+            val wrapper = if (this == WINDOWS) ".\\gradlew.bat" else "./gradlew"
+            return "$wrapper jvmTest runDebugExecutable${target.replaceFirstChar { it.uppercase() }}"
+        }
     val starters get() = Starter.entries.filter { it != Starter.DESKTOP_3D || this == MAC }
+
+    fun normalizePath(path: String) = if (this == WINDOWS) path.replace('\\', '/') else path
+
+    fun parentDirectory(path: String): String {
+        val parent = path.substringBeforeLast('/').ifEmpty { "/" }
+        return if (this == WINDOWS && parent.endsWith(':')) "$parent/" else parent
+    }
+
+    fun desktopCommandIn(path: String) = if (this == WINDOWS) {
+        "Set-Location -LiteralPath '${path.replace("'", "''")}'; if (\$?) { $command }"
+    } else {
+        shellCommandIn(path, command)
+    }
 }
+
+fun shellCommandIn(path: String, command: String) = "cd '${path.replace("'", "'\\''")}' && $command"
 
 data class Project(
     val title: String,
@@ -41,13 +62,14 @@ data class Project(
     val slug = title.lowercase().replace(' ', '-')
     val artifact = "external-$slug"
 
-    fun problem(): String? = when {
+    fun problem(host: DesktopHost = DesktopHost.MAC): String? = when {
         n64 && (desktop || switch) -> "Choose Portable 2D or N64 3D room for Nintendo 64."
         room && !n64 -> "The 3D room template requires Nintendo 64 support."
         !titlePattern.matches(title) -> "Start with a letter. Use letters, digits, single spaces or hyphens."
         title.length > 48 -> "Use up to 48 characters for the title."
         n64 && title.length > 20 -> "N64 ROM titles fit 20 characters. Shorten the title."
         slug in setOf("kengine", "buildsrc", "build", "gradle") -> "Choose a different project name. This name is reserved."
+        host == DesktopHost.WINDOWS && windowsDeviceName.matches(slug) -> "Choose a different project name. Windows reserves that name."
         namespace.length > 120 || namespace.split('.').any { !identifier.matches(it) || it in reserved } ->
             "Use a lowercase Kotlin package such as dev.example.orbit."
         namespace.substringBefore('.') in setOf("kotlin", "java") -> "Use a package outside the kotlin and java namespaces."
@@ -67,7 +89,7 @@ val wrapper = listOf(
 )
 
 fun Project.render(host: DesktopHost, read: (String) -> String): Map<String, String> {
-    problem()?.let { throw IllegalArgumentException(it) }
+    problem(host)?.let { throw IllegalArgumentException(it) }
     require(starter in host.starters) { "Desktop 3D currently requires Metal on macOS." }
     val version = Regex("""(?m)^kotlin\s*=\s*"([^"]+)"""").find(read("gradle/libs.versions.toml"))
         ?.groupValues?.get(1) ?: error("Missing Kotlin version in gradle/libs.versions.toml")
@@ -94,6 +116,18 @@ fun Project.render(host: DesktopHost, read: (String) -> String): Map<String, Str
             DesktopHost.LINUX -> sampleBuild.replace("macosArm64", host.target)
                 .replace(Regex("""linkerOpts\(.*\)"""),
                     """linkerOpts("-L/usr/local/lib", "-L/usr/lib/x86_64-linux-gnu", "-lSDL3", "-lSDL3_image", "-lSDL3_ttf", "-Wl,--allow-shlib-undefined")""")
+            DesktopHost.WINDOWS -> sampleBuild.replace("macosArm64", host.target)
+                .replace("kotlin {", """
+                    |val sdlRoot = providers.systemProperty("kengine.dependencyRoot")
+                    |    .orElse(providers.environmentVariable("KENGINE_DEPENDENCY_ROOT"))
+                    |    .orElse(providers.environmentVariable("MSYS2_ROOT").map { "${'$'}it/mingw64" })
+                    |    .getOrElse("C:/msys64/mingw64")
+                    |
+                    |kotlin {
+                """.trimMargin())
+                .replace(Regex("""linkerOpts\(.*\)""")) {
+                    """linkerOpts("-L${'$'}sdlRoot/lib", "-lSDL3", "-lSDL3_image", "-lSDL3_ttf")"""
+                }
         }
         put("settings.gradle.kts", if (gpu) settings.replace("dependencySubstitution {", """
             |dependencySubstitution {
@@ -116,8 +150,13 @@ fun Project.render(host: DesktopHost, read: (String) -> String): Map<String, Str
         val launcher = when {
             desktop -> {
                 put("$native/Controls.kt", template("Controls.kt"))
-                template(if (gpu) "Desktop3D.kt" else "Desktop2D.kt")
-                    .replace(DesktopHost.MAC.monoFont, host.monoFont)
+                val desktopLauncher = template(if (gpu) "Desktop3D.kt" else "Desktop2D.kt")
+                if (host == DesktopHost.WINDOWS) {
+                    put("$native/DesktopFont.kt", template("WindowsFont.kt"))
+                    desktopLauncher.replace("\"${DesktopHost.MAC.monoFont}\"", "desktopMonoFont()")
+                } else {
+                    desktopLauncher.replace(DesktopHost.MAC.monoFont, host.monoFont)
+                }
             }
             switch -> {
                 put("$main/SwitchGame.kt", template("SwitchGame.kt"))
@@ -183,7 +222,7 @@ private fun Project.readme(host: DesktopHost) = buildString {
     appendLine("to the ignored `kengine.local` file. To use your own checkout, put its path")
     appendLine("in that file or remove it and use `../kengine`. Keep Kotlin versions aligned.")
     appendLine()
-    appendLine("```sh")
+    appendLine(if (host == DesktopHost.WINDOWS) "```powershell" else "```sh")
     appendLine(host.command)
     appendLine("```")
     appendLine()
@@ -204,6 +243,9 @@ private fun Project.readme(host: DesktopHost) = buildString {
     }
     appendLine("and run its tests in `src/commonTest/kotlin/MainGameTest.kt`.")
     appendLine("The desktop entry point is in `src/${host.target}Main/kotlin/Main.kt`.")
+    if (host == DesktopHost.WINDOWS && console != null) {
+        appendLine("Run the console build script in an MSYS2 or Git Bash shell.")
+    }
     if (switch) {
         appendLine()
         appendLine("## Nintendo Switch")

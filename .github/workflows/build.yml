@@ -10,6 +10,8 @@ on:
       - 'kengine-setup/screenshots/**'
       - 'kengine-setup/package-release.sh'
       - 'kengine-setup/package-deb.sh'
+      - 'kengine-setup/package-windows.sh'
+      - 'kengine-setup/prepare-windows-sdl.sh'
       - 'kengine-setup/stage-engine.sh'
       - 'kengine-setup/kengine-setup.desktop'
       - 'kengine-setup/verify.sh'

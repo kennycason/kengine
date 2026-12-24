@@ -37,12 +37,24 @@ case "$(uname -s)-$(uname -m)" in
             exit 1
         fi
         ;;
-    *) echo "Setup requires Apple Silicon or Linux x86-64." >&2; exit 1 ;;
+    MINGW*-x86_64|MSYS*-x86_64)
+        target=mingwX64
+        suffix=MingwX64
+        if [ "$gpu" = true ] || [ "$rom" = true ] || [ "$switch" = true ]; then
+            echo "The Windows verifier checks the desktop launchers and room baker." >&2
+            exit 1
+        fi
+        bash kengine-setup/prepare-windows-sdl.sh
+        windows_sdk="$root/kengine-setup/build/windows/sdk"
+        KENGINE_DEPENDENCY_ROOT=$(cygpath -am "$windows_sdk")
+        export KENGINE_DEPENDENCY_ROOT
+        ;;
+    *) echo "Setup requires Apple Silicon, Linux x86-64 or Windows x64." >&2; exit 1 ;;
 esac
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/Kengine test.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT
-home="$work/Home"
+test_profile="$work/Home"
 original_home=$HOME
 if [ "$release" = true ]; then
     if [ "$rom" = true ] || [ "$switch" = true ]; then
@@ -51,7 +63,28 @@ if [ "$release" = true ]; then
     fi
     ./gradlew :kengine-core:jvmTest :kengine-setup:jvmTest "$@"
     revision=$(git rev-parse HEAD)
-    if [ "$target" = linuxX64 ]; then
+    if [ "$target" = mingwX64 ]; then
+        zip=Kengine-Setup-windows-x64.zip
+        (
+            cd kengine-setup/build/release
+            cmake -E sha256sum "$zip" | cmp - "$zip.sha256"
+        )
+        (
+            cd "$work"
+            cmake -E tar xf "$root/kengine-setup/build/release/$zip"
+        )
+        app="$work/Kengine Setup"
+        setup="$app/kengine-setup.exe"
+        test -f "$app/SDL3.dll"
+        test -f "$app/SDL3_ttf.dll"
+        test -s "$app/version.txt"
+        case "${GITHUB_REF:-}" in
+            refs/tags/kengine-setup-v*)
+                test "$(cat "$app/version.txt")" = "${GITHUB_REF#refs/tags/kengine-setup-v}"
+                ;;
+        esac
+        test_windows_profile=$(cygpath -am "$test_profile")
+    elif [ "$target" = linuxX64 ]; then
         deb=Kengine-Setup-linux-amd64.deb
         app="$work/extracted"
         (
@@ -64,7 +97,7 @@ if [ "$release" = true ]; then
         desktop-file-validate "$app/usr/share/applications/kengine-setup.desktop"
         test -s "$app/usr/share/icons/hicolor/256x256/apps/kengine-setup.png"
         setup="$app/usr/bin/kengine-setup"
-        export HOME="$home"
+        export HOME="$test_profile"
     else
         zip=Kengine-Setup-macos-arm64.zip
         (
@@ -75,55 +108,90 @@ if [ "$release" = true ]; then
         app="$work/Kengine Setup.app"
         codesign --verify --deep --strict "$app"
         setup="$app/Contents/MacOS/kengine-setup"
-        export CFFIXED_USER_HOME="$home"
+        export CFFIXED_USER_HOME="$test_profile"
     fi
-    mkdir "$home"
+    mkdir "$test_profile"
 else
     ./gradlew :kengine-core:jvmTest :kengine-setup:jvmTest ":kengine-setup:linkDebugExecutable$suffix" "$@"
     setup="$root/kengine-setup/build/bin/$target/debugExecutable/kengine-setup.kexe"
+    if [ "$target" = mingwX64 ]; then
+        setup="$root/kengine-setup/build/bin/$target/debugExecutable/kengine-setup.exe"
+        export PATH="$windows_sdk/bin:$PATH"
+    fi
 fi
-compile_c -std=c11 -Wall -Wextra -Werror -Ikengine-n64/src/main/c kengine-n64/src/test/c/rooms_test.c -o "$work/rooms-test"
-"$work/rooms-test"
+if [ "$target" != mingwX64 ]; then
+    compile_c -std=c11 -Wall -Wextra -Werror -Ikengine-n64/src/main/c kengine-n64/src/test/c/rooms_test.c -o "$work/rooms-test"
+    "$work/rooms-test"
+fi
+run_setup() {
+    if [ "$target" = mingwX64 ] && [ "$release" = true ]; then
+        USERPROFILE="$test_windows_profile" "$setup" "$@"
+    else
+        "$setup" "$@"
+    fi
+}
+check_script() {
+    if [ "$target" = mingwX64 ]; then
+        test -f "$1"
+    else
+        test -x "$1"
+    fi
+}
 cd "$work"
-SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy "$setup" --smoke
+SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy run_setup --smoke
 if [ "$release" = true ]; then
-    engine="$home/.kengine/engines/$revision/kengine"
-    test -x "$engine/gradlew"
+    engine="$test_profile/.kengine/engines/$revision/kengine"
+    check_script "$engine/gradlew"
+    test -f "$engine/gradlew.bat"
     test ! -e "$engine/kengine-kotlin/local.properties"
     echo preserve > "$engine/kengine-kotlin/local.properties"
-    "$setup" new "Home Game" --no-n64
-    game_engine=$(cat "$home/home-game/kengine.local")
+    run_setup new "Home Game" --no-n64
+    game_engine=$(cat "$test_profile/home-game/kengine.local")
     test "$(cd "$game_engine" && pwd -P)" = "$(cd "$engine" && pwd -P)"
     grep -qx preserve "$engine/kengine-kotlin/local.properties"
 fi
-"$setup" new "Lake Run" --parent . --package dev.example.lake
-test -x lake-run/gradlew
-test -x lake-run/build-n64.sh
+run_setup new "Lake Run" --parent . --package dev.example.lake
+check_script lake-run/gradlew
+check_script lake-run/build-n64.sh
 test ! -e lake-run/kengine-kotlin
 cmp "$root/gradle/wrapper/gradle-wrapper.jar" lake-run/gradle/wrapper/gradle-wrapper.jar
 echo preserve > lake-run/README.md
-if "$setup" new "Lake Run" --parent .; then exit 1; fi
+if run_setup new "Lake Run" --parent .; then exit 1; fi
 grep -qx preserve lake-run/README.md
-ln -s missing empty-link
-if "$setup" new "Empty Link" --parent .; then exit 1; fi
-test -L empty-link
+if [ "$target" = mingwX64 ]; then
+    mkdir empty-folder
+    if run_setup new "Empty Folder" --parent .; then exit 1; fi
+    test -z "$(ls -A empty-folder)"
+    if run_setup new "CON" --parent .; then exit 1; fi
+else
+    ln -s missing empty-link
+    if run_setup new "Empty Link" --parent .; then exit 1; fi
+    test -L empty-link
+fi
 test -z "$(find . -name '.kengine-*' -print)"
-"$setup" new "Clouds" --no-n64 --parent .
-if "$setup" new "No Target" --no-n64 --room --parent .; then exit 1; fi
-if "$setup" new "No Target" --switch --desktop-3d --parent .; then exit 1; fi
+run_setup new "Clouds" --no-n64 --parent .
+if run_setup new "No Target" --no-n64 --room --parent .; then exit 1; fi
+if run_setup new "No Target" --switch --desktop-3d --parent .; then exit 1; fi
 test ! -e no-target
 test ! -e clouds/build-n64.sh
 test ! -e clouds/n64.gradle.kts
 test ! -e clouds/n64.init.gradle.kts
-"$setup" new "Sun Court" --room --parent . --package dev.example.court
+run_setup new "Sun Court" --room --parent . --package dev.example.court
 
-"$setup" new "Star Port" --switch --parent .
-"$setup" new "Star Field" --desktop-2d --parent .
+run_setup new "Star Port" --switch --parent .
+run_setup new "Star Field" --desktop-2d --parent .
 if [ "$target" = macosArm64 ]; then
-    "$setup" new "Star Board" --desktop-3d --parent .
+    run_setup new "Star Board" --desktop-3d --parent .
 else
-    if "$setup" new "Star Board" --desktop-3d --parent .; then exit 1; fi
+    if run_setup new "Star Board" --desktop-3d --parent .; then exit 1; fi
     test ! -e star-board
+fi
+
+extension=kexe
+if [ "$target" = mingwX64 ]; then
+    extension=exe
+    # Only generated games use the development DLLs. Setup was tested with its bundled DLLs.
+    export PATH="$windows_sdk/bin:$PATH"
 fi
 
 if [ "$release" = true ]; then
@@ -146,14 +214,14 @@ for game in $games; do
         title="Lake Run"
         ./gradlew jvmTest "linkDebugExecutable$suffix" "$@"
     fi
-    executable="./build/bin/$target/debugExecutable/$game.kexe"
+    executable="./build/bin/$target/debugExecutable/$game.$extension"
     if [ "$game" = star-board ]; then
         if [ "$gpu" = true ]; then "$executable" --smoke; fi
     else
         SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy "$executable" --smoke
     fi
     if [ "$game" = star-port ]; then
-        test -x build-switch.sh
+        check_script build-switch.sh
         test ! -e build-n64.sh
         if [ "$switch" = true ]; then
             ./build-switch.sh "$@"

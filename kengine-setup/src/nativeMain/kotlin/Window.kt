@@ -103,7 +103,7 @@ internal class SetupWindow(val context: GameContext, private val checkout: Check
     }
 
     private fun submit() {
-        if (project.problem() != null || created != null) return
+        if (project.problem(host) != null || created != null) return
         try {
             created = checkout.generate(project, directory)
             focus = null
@@ -145,7 +145,6 @@ internal class SetupWindow(val context: GameContext, private val checkout: Check
     fun click(mx: Int, my: Int, clicks: Int, canvas: Canvas) {
         val path = created
         if (path != null) {
-            val cd = "cd '" + path.replace("'", "'\\''") + "' && "
             when {
                 openFolder.contains(mx, my) -> showFolder(path)
                 another.contains(mx, my) -> {
@@ -155,11 +154,11 @@ internal class SetupWindow(val context: GameContext, private val checkout: Check
                     title.selectAll()
                 }
                 copyDesktop.contains(mx, my) -> {
-                    copy(cd + desktopCommand)
+                    copy(host.desktopCommandIn(path))
                     copied = copyDesktop
                 }
                 project.console != null && copyConsole.contains(mx, my) -> {
-                    copy(cd + romCommand)
+                    copy(shellCommandIn(path, romCommand))
                     copied = copyConsole
                 }
             }
