@@ -108,6 +108,36 @@ input and overflow, then check the
 [N64 C host](../kengine-n64/src/main/c/main.c). An accepted command in Kotlin
 can still be ignored by a host. See [known differences](FRAMEWORK_REVIEW.md#3-strengthen-the-portable-game-loop).
 
+### Reproducible worlds
+
+Use separate streams for title suggestions and level generation. The
+[`HexSeedCode`](../kengine-core/src/commonMain/kotlin/com/kengine/random/HexSeedCode.kt)
+class in `com.kengine.random` supports fixed widths of one to eight digits.
+Keep one instance for the menu. `codes.suggest(sessionRandom, previous)` consumes one roll and
+advances a repeated suggestion by one. `step` wraps the entire code and
+`stepDigit` edits one digit, counting from the left, without carrying.
+Use `parse` and `format` in tools and `drawHex` in the frame loop.
+Eight-digit codes use all 32 bits, so a valid code can be a negative `Int`.
+
+```kotlin
+val codes = HexSeedCode(6)
+val world = XorShift32()
+val seed = codes.parse("000000")
+world.reset(seed + 1) // Map every six-digit code to a nonzero state.
+val room = world.nextInt(12)
+val checkpoint = world.state
+val exit = world.nextInt(4)
+world.reset(checkpoint)
+check(world.nextInt(4) == exit)
+```
+
+[`XorShift32`](../kengine-core/src/commonMain/kotlin/com/kengine/random/XorShift32.kt)
+uses the same 32-bit operations on every target. `nextInt(bound)` consumes
+one draw even when the bound is one. It uses the high 31 bits modulo the
+bound, which can introduce bias. Keep the code-to-state mapping, retry
+rules and order of draws stable to preserve existing levels. Give effects
+and unrelated systems their own streams.
+
 ### Drawing a portable HUD
 
 The [HUD helpers](../kengine-core/src/commonMain/kotlin/com/kengine/render/HudText.kt)

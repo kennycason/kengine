@@ -222,6 +222,22 @@ late vertical blank interrupt was logged during loading. The test checked
 buffer contents and framebuffer changes with host audio and video output
 disabled. Hardware and host playback need separate checks.
 
+### Seed state and allocator pages
+
+Check startup heap use as well as growth over time. In an instrumented
+Astralia replay in headless ares with 8 MiB, adding fields to the atlas
+companion increased its size in the linked Kotlin type metadata from
+64 to 76 bytes. The allocator needed a separate page for that size class.
+At frame zero, heap use grew from 4,290 to 4,418 KiB. The first visible
+failure came after 6,000 simulation ticks when libdragon tried to record
+a mesh display list.
+
+Moving two constants to file scope and reading the mask from the seed
+code restored the 64-byte companion and the 4,290 KiB startup reading.
+The generator still owns a reusable stream. When a small data change
+causes a large step in the heap counter, compare object sizes and the
+first frame before investigating the later allocation that failed.
+
 ### Resident mesh display lists
 
 In libdragon preview 69d4326, [RSPQ block recording](https://github.com/DragonMinded/libdragon/blob/69d432683cfed9f572fda927fb93053c0f6d8945/src/rspq/rspq.c)
