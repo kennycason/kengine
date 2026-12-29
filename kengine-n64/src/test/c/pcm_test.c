@@ -49,6 +49,37 @@ static void check_fades(void) {
     }
 }
 
+static void check_music_with_cues(void) {
+    const int16_t chord[] = { 1300, -2200, 1500, 3100, -500 };
+    const int16_t cue[] = { 25600, 12800 };
+    KenginePcmVoice channels[2] = {0};
+    int32_t scratch[KENGINE_PCM_BLOCK];
+    int16_t out[2 * 367 + 1];
+    out[2 * 367] = 123;
+    kengine_pcm_start(&channels[0], chord, 5, 128, true);
+    kengine_pcm_mix(channels, 2, scratch, out, 367);
+    assert(out[2 * 366] == chord[366 % 5] / 2);
+    assert(channels[0].pos == 367 % 5);
+
+    // A cue starts on the same tick as a music gain change. The chord
+    // continues at the previous position and the one-shot plays just once.
+    kengine_pcm_volume(&channels[0], 0);
+    kengine_pcm_start(&channels[1], cue, 2, 128, false);
+    kengine_pcm_mix(channels, 2, scratch, out, 367);
+    for (int i = 0; i < 367; ++i) {
+        int sum = i < 127 ? chord[(367 + i) % 5] * (127 - i) : 0;
+        if (i < 2) sum += cue[i] * (i + 1);
+        assert(out[2 * i] == sum / 256 && out[2 * i + 1] == out[2 * i]);
+    }
+    assert(out[2 * 367] == 123);
+    assert(channels[0].pos == 734 % 5 && channels[1].pos == 2);
+    kengine_pcm_mix(channels, 2, scratch, out, 367);
+    for (int i = 0; i < 2 * 367; ++i) assert(out[i] == 0);
+    kengine_pcm_volume(&channels[0], 128);
+    kengine_pcm_mix(channels, 2, scratch, out, 128);
+    assert(out[2 * 127] == chord[(3 * 367 + 127) % 5] / 2);
+}
+
 static void check_limiter(void) {
     assert(kengine_pcm_output(22000 * 256) == 22000);
     int previous = 0;
@@ -63,6 +94,7 @@ static void check_limiter(void) {
 int main(void) {
     check_voice();
     check_fades();
+    check_music_with_cues();
     check_limiter();
     const int16_t src[] = { 13, -21, 34, -55 };
     int16_t dst[17];

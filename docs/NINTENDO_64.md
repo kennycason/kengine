@@ -118,6 +118,14 @@ without touching the RSP. Each gain change takes about 6 ms. A soft limiter
 handles overlapping peaks. Check both frame time and the audio queue when
 enabling this option.
 
+For a sequenced score, use the [portable audio helpers](ARCHITECTURE.md#sequencing-music-and-effects)
+once per simulation tick. Both N64 mixers change the volume of a repeated
+music ID without restarting the sample. Several ticks can run between
+buffer refills. At 60 Hz Astralia uses `MusicLoop(fadeStep = 35, silentTicks = 6)`
+to leave time for the outgoing loop to reach silence. Cue priorities
+choose which sounds to submit for a tick. Once submitted, a sound uses
+the host's usual channel selection.
+
 N64 static libraries use `gc=noop` with the manual scheduler. No collection
 runs during play. Reuse objects and check heap use during a long session.
 See the [Astralia measurements](N64_PERFORMANCE.md#astralia-frame-and-audio-timing).

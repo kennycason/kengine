@@ -142,31 +142,15 @@ static int kengine_voice_remaining(int channel) {
  * The interrupt can safely finish that work without using the RSP. */
 static volatile bool pcm_writing;
 
-static void kengine_mix_pcm(KenginePcmVoice *channels, int32_t *mix,
-                            int16_t *buffer, size_t samples) {
-    while (samples) {
-        int n = samples > 128 ? 128 : (int)samples;
-        memset(mix, 0, n * sizeof(*mix));
-        for (int i = 0; i < KENGINE_AUDIO_NUM_CHANNELS; ++i)
-            kengine_pcm_add(&channels[i], mix, n);
-        for (int i = 0; i < n; ++i) {
-            int16_t sample = kengine_pcm_output(mix[i]);
-            *buffer++ = sample;
-            *buffer++ = sample;
-        }
-        samples -= n;
-    }
-}
-
 static void kengine_fill_audio(void) {
     // A refill already in progress owns both the voice cursors and the
     // SDK write pointer. It will queue its block as soon as it finishes.
     if (pcm_writing) return;
     pcm_writing = true;
     if (audio_can_write()) {
-        static int32_t mix[128];
+        static int32_t mix[KENGINE_PCM_BLOCK];
         int16_t *buffer = audio_write_begin();
-        kengine_mix_pcm(voices, mix, buffer, audio_get_buffer_length());
+        kengine_pcm_mix(voices, KENGINE_AUDIO_NUM_CHANNELS, mix, buffer, audio_get_buffer_length());
         audio_write_end();
     }
     pcm_writing = false;

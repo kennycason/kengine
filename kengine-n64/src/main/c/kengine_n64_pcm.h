@@ -103,3 +103,21 @@ static inline int16_t kengine_pcm_output(int32_t sum) {
     int limited = 22000 + 10240u * excess / (10240u + excess);
     return (int16_t)(sample < 0 ? -limited : limited);
 }
+
+/* Mix complete stereo frames, including a possible partial final block.
+ * The caller owns the scratch space so an AI interrupt needs no large stack. */
+#define KENGINE_PCM_BLOCK 128
+static inline void kengine_pcm_mix(KenginePcmVoice *channels, int count,
+                                   int32_t mix[KENGINE_PCM_BLOCK], int16_t *buffer, size_t frames) {
+    while (frames) {
+        int n = frames > KENGINE_PCM_BLOCK ? KENGINE_PCM_BLOCK : (int)frames;
+        memset(mix, 0, n * sizeof(*mix));
+        for (int i = 0; i < count; ++i) kengine_pcm_add(&channels[i], mix, n);
+        for (int i = 0; i < n; ++i) {
+            int16_t sample = kengine_pcm_output(mix[i]);
+            *buffer++ = sample;
+            *buffer++ = sample;
+        }
+        frames -= n;
+    }
+}

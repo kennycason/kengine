@@ -94,6 +94,27 @@ input and overflow, then check the
 [N64 C host](../kengine-n64/src/main/c/main.c). An accepted command in Kotlin
 can still be ignored by a host. See [known differences](FRAMEWORK_REVIEW.md#3-strengthen-the-portable-game-loop).
 
+### Sequencing music and effects
+
+The helpers in `com.kengine.audio` write ordinary audio commands. Construct
+them once and reuse them across ticks. Keep each song's notes, instrument
+IDs and mix levels in the game.
+
+- Give each song a distinct [`StepPattern`](../kengine-core/src/commonMain/kotlin/com/kengine/audio/StepSequencer.kt).
+  Call `sequencer.tick(pattern)` in `audio` before reading `bar`, `step` and
+  `tickInBar`. Trigger notes only when `onStep` is true. A pattern change
+  starts at the first step, even if both songs use the same tempo.
+  Call `reset()` when leaving the score to restart it on return.
+- Call [`MusicLoop.sustain`](../kengine-core/src/commonMain/kotlin/com/kengine/audio/MusicLoop.kt)
+  every tick with the desired asset and volume. It sends changes only,
+  fades the old loop before replacing it and retries rejected commands
+  on the next request. Use one owner for the music channel, including stops.
+- For competing effects, call [`SoundCueSlot.beginTick`](../kengine-core/src/commonMain/kotlin/com/kengine/audio/SoundCue.kt)
+  in `update`, offer reusable `SoundCue` instances as events happen, then
+  call `slot.play(audio)` once in `audio`. Higher priority wins. The last
+  eligible cue wins a tie. A shared cooldown starts when the slot accepts
+  a cue, even if another effect replaces it. Call `reset()` on a fresh run.
+
 ### Desktop 3D lifetime
 
 Create the game context with `renderBackend = RenderBackend.SDL_GPU_3D`. Inside
