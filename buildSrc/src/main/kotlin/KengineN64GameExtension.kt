@@ -23,6 +23,8 @@ open class KengineN64GameExtension(private val project: Project) {
     val mainClass: Property<String> = project.objects.property(String::class.java)
     /** Zero keeps the legacy one-update-per-render cadence. */
     val updateHz: Property<Int> = project.objects.property(Int::class.java).convention(0)
+    /** Mix resident mono PCM on the CPU, with an interrupt fallback during long updates. */
+    val cpuAudioMixer: Property<Boolean> = project.objects.property(Boolean::class.java).convention(false)
     val showPerformanceOverlay: Property<Boolean> = project.objects.property(Boolean::class.java).convention(true)
     /** Advertise a Joybus clock in the ROM header and include its time in the session seed when available. */
     val realTimeClock: Property<Boolean> = project.objects.property(Boolean::class.java).convention(false)

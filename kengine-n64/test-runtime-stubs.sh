@@ -14,3 +14,10 @@ fi
     "$module_dir/src/test/c/kotlin_printf_o32_test.c" -o "$test_dir/printf-test"
 "$test_dir/printf-test"
 echo "N64 printf argument packing tests passed."
+
+for suite in clock pcm gl_list rooms; do
+    "$@" -std=c11 -Wall -Wextra -Werror -I"$module_dir/src/main/c" \
+        "$module_dir/src/test/c/${suite}_test.c" -o "$test_dir/$suite-test"
+    "$test_dir/$suite-test"
+    echo "N64 $suite tests passed."
+done

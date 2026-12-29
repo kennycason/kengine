@@ -1,15 +1,14 @@
 package com.kengine.render
 
+import com.kengine.CommandBudget
+
 class RenderCommandBuffer(capacity: Int = 128) {
-    private val commandCapacity = capacity.coerceAtLeast(1)
-    private val values = IntArray(commandCapacity * FIELD_COUNT)
-    private val textValues = arrayOfNulls<String>(commandCapacity)
+    val budget = CommandBudget(capacity)
+    private val values = IntArray(budget.capacity * FIELD_COUNT)
+    private val textValues = arrayOfNulls<String>(budget.capacity)
 
-    var count: Int = 0
-        private set
-
-    var dropped: Int = 0
-        private set
+    val count: Int get() = budget.count
+    val dropped: Int get() = budget.dropped
 
     fun reset() {
         var index = 0
@@ -17,8 +16,7 @@ class RenderCommandBuffer(capacity: Int = 128) {
             textValues[index] = null
             index += 1
         }
-        count = 0
-        dropped = 0
+        budget.beginSample()
     }
 
     fun clear(color: Int) {
@@ -109,13 +107,10 @@ class RenderCommandBuffer(capacity: Int = 128) {
         param: Int,
         text: String? = null
     ) {
-        if (count >= commandCapacity) {
-            dropped += 1
-            return
-        }
-
-        val offset = count * FIELD_COUNT
-        textValues[count] = text
+        val index = budget.reserve()
+        if (index < 0) return
+        val offset = index * FIELD_COUNT
+        textValues[index] = text
         values[offset + FIELD_TYPE] = type
         values[offset + FIELD_X] = x
         values[offset + FIELD_Y] = y
@@ -124,7 +119,6 @@ class RenderCommandBuffer(capacity: Int = 128) {
         values[offset + FIELD_COLOR] = color
         values[offset + FIELD_COLOR2] = color2
         values[offset + FIELD_PARAM] = param
-        count += 1
     }
 
     companion object {

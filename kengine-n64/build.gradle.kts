@@ -721,6 +721,7 @@ fun registerGameBuildTasks(
     val hostFlags = buildList {
         if (updateHz > 0) add("-DKENGINE_N64_UPDATE_HZ=$updateHz")
         if (!extension.showPerformanceOverlay.get()) add("-DKENGINE_N64_HIDE_PERF=1")
+        if (extension.cpuAudioMixer.get()) add("-DKENGINE_N64_CPU_MIXER=1")
         if (realTimeClock) add("-DKENGINE_N64_RTC=1")
     }
     val mainClass = extension.mainClass.get()
@@ -1114,6 +1115,10 @@ fun registerGameBuildTasks(
     tasks.register<Exec>("compile${taskPrefix}KotlinStatic") {
         group = "n64"
         description = "Compiles the N64 Kotlin static library for $artifactBaseName."
+        // AGGRESSIVE collects stack traces at safe points even with gc=noop.
+        // Use the fork's default for NOOP and invalidate older static archives.
+        val scheduler = "MANUAL"
+        inputs.property("gcSchedulerType", scheduler)
         dependsOn("generate${taskPrefix}GameFactory")
         dependsOn("compile${taskPrefix}StorageCinterop")
         dependsOn(generatedAssetTaskPaths)
@@ -1166,7 +1171,7 @@ fun registerGameBuildTasks(
                     add("-library")
                     add(storageCinteropKlib.get().asFile.absolutePath)
                     add("-Xbinary=gc=noop")
-                    add("-Xbinary=gcSchedulerType=AGGRESSIVE")
+                    add("-Xbinary=gcSchedulerType=$scheduler")
                     kotlinSources.forEach { sourceDir ->
                         sourceDir.walkTopDown()
                             .filter { it.isFile && it.extension == "kt" }
@@ -1331,6 +1336,10 @@ fun registerGameBuildTasks(
                         Triple("int", "kengineN64RuntimeCopyAudioCommands", "int maxCommands"),
                         Triple("int", "kengineN64RuntimeDroppedRenderCommands", ""),
                         Triple("int", "kengineN64RuntimeDroppedAudioCommands", ""),
+                        Triple("int", "kengineN64RuntimePeakRenderCommands", ""),
+                        Triple("int", "kengineN64RuntimePeakAudioCommands", ""),
+                        Triple("int", "kengineN64RuntimeTotalDroppedRenderCommands", ""),
+                        Triple("int", "kengineN64RuntimeTotalDroppedAudioCommands", ""),
                         Triple("const char*", "kengineN64RuntimeCommandText", "int commandIndex"),
                         Triple("const char*", "kengineN64RuntimeCleanup", ""),
                         Triple("const char*", "kengineN64RuntimeSnapshot", "")
@@ -1362,13 +1371,15 @@ fun registerGameBuildTasks(
         description = "Stages files for Docker-based ROM build for $artifactBaseName."
         dependsOn("rebuild${taskPrefix}KotlinArchive")
         dependsOn("generate${taskPrefix}BridgeHeader")
+        // Replacing a WAV or sprite can change its object without changing
+        // its manifest. Track both so asset-only edits reach the next ROM.
         if (spriteBuilds.isNotEmpty()) {
-            dependsOn("generate${taskPrefix}SpriteAssetManifest")
-            spriteBuilds.forEach { dependsOn(it.objectTaskName) }
+            inputs.files(tasks.named("generate${taskPrefix}SpriteAssetManifest"))
+            inputs.files(spriteBuilds.map { tasks.named(it.objectTaskName) })
         }
         if (soundBuilds.isNotEmpty()) {
-            dependsOn("generate${taskPrefix}SoundAssetManifest")
-            soundBuilds.forEach { dependsOn(it.objectTaskName) }
+            inputs.files(tasks.named("generate${taskPrefix}SoundAssetManifest"))
+            inputs.files(soundBuilds.map { tasks.named(it.objectTaskName) })
         }
 
         inputs.file(rebuiltKotlinArchive)
@@ -1377,6 +1388,7 @@ fun registerGameBuildTasks(
         inputs.file(file("src/main/c/main.c"))
         inputs.file(file("src/main/c/kengine_n64_clock.h"))
         inputs.file(file("src/main/c/kengine_n64_pcm.h"))
+        inputs.file(file("src/main/c/kengine_n64_gl_list.h"))
         inputs.property("hostFlags", hostFlags)
         inputs.file(file("src/main/c/kengine_n64_world_mesh_types.h"))
         inputs.file(file("src/main/c/kengine_n64_rooms.h"))
@@ -1399,6 +1411,7 @@ fun registerGameBuildTasks(
             file("src/main/c/main.c").copyTo(staging.resolve("src/main.c"), overwrite = true)
             file("src/main/c/kengine_n64_clock.h").copyTo(staging.resolve("src/kengine_n64_clock.h"), overwrite = true)
             file("src/main/c/kengine_n64_pcm.h").copyTo(staging.resolve("src/kengine_n64_pcm.h"), overwrite = true)
+            file("src/main/c/kengine_n64_gl_list.h").copyTo(staging.resolve("src/kengine_n64_gl_list.h"), overwrite = true)
             file("src/main/c/kengine_n64_rooms.h").copyTo(staging.resolve("src/kengine_n64_rooms.h"), overwrite = true)
             file("src/main/c/kengine_n64_world_mesh_types.h").copyTo(
                 staging.resolve("src/kengine_n64_world_mesh_types.h"),
@@ -1475,7 +1488,8 @@ fun registerGameBuildTasks(
             val soundDefs = if (soundBuilds.isNotEmpty()) "\nCFLAGS += -DKENGINE_N64_SOUND_ASSETS=1" else ""
             val worldMeshDefs = if (hasWorldMesh)
                 "\nCFLAGS += -DKENGINE_N64_WORLD_MESH=1 -DKENGINE_N64_USE_RDPQ_RENDER=1 -DKENGINE_N64_USE_GL=1" else ""
-            val glLibs = ""
+            // Keep the RSP vertex loader's unused instructions zero in recorded GL lists.
+            val glLibs = if (hasWorldMesh) "\nLDFLAGS += --wrap=malloc_uncached" else ""
 
             staging.resolve("Makefile").writeText(
                 """

@@ -202,6 +202,58 @@ The timing overlay now measures short intervals with libdragon's
 `TICKS_READ` and `TICKS_DISTANCE`. Keeping a 64-bit start time live across
 the O32 Kotlin call could add a counter period (about 91,626 ms) to `K`.
 
+### Astralia frame and audio timing
+
+An instrumented Bell Warden fight in headless ares v148 with 8 MiB exposed
+stack tracing in the aggressive Kotlin/Native scheduler even with `gc=noop`.
+Using the manual scheduler cut the mean Kotlin work per rendered frame
+from 50.4 ms to 4.6 ms over eight 120-frame windows in combat. These are
+emulated CPU times including catch-up updates. The slower build usually
+needed four updates per frame. The faster build averaged about 1.25.
+Both runs used the same scripted controls and original RSP audio path.
+
+With the faster build, the audio queue could still run dry while generating
+a world. The optional CPU mixer fills three libdragon buffers and services
+missed refills in an AI handler. On libdragon preview 69d4326 the newest AI
+handler runs first, before the SDK releases the completed buffer. Recheck
+that order on SDK upgrades. In a separate test with the new score, the
+fallback ran while generating the world and stayed idle in combat. One
+late vertical blank interrupt was logged during loading. The test checked
+buffer contents and framebuffer changes with host audio and video output
+disabled. Hardware and host playback need separate checks.
+
+### Resident mesh display lists
+
+In libdragon preview 69d4326, [RSPQ block recording](https://github.com/DragonMinded/libdragon/blob/69d432683cfed9f572fda927fb93053c0f6d8945/src/rspq/rspq.c)
+leaves newly allocated chunks uncleared. The [GL vertex loader](https://github.com/DragonMinded/libdragon/blob/69d432683cfed9f572fda927fb93053c0f6d8945/src/GL/rsp_pipeline.c)
+emits a variable number of instructions. The [RSP pipeline](https://github.com/DragonMinded/libdragon/blob/69d432683cfed9f572fda927fb93053c0f6d8945/src/GL/rsp_gl_pipeline.S)
+loads a fixed-size program and executes the unused slots too. For a
+three-component position array, six of eleven slots are written. The
+remaining five must be NOPs.
+
+The Docker GL build [clears uncached allocations](../kengine-n64/src/main/c/kengine_n64_gl_list.h)
+from just before `glNewList` through `glEndList`, including the first
+chunk and any extensions. The cost falls on the first use of each mesh.
+When updating the SDK, check whether the loader now pads its program
+before removing the linker wrapper. The [host test](../kengine-n64/src/test/c/gl_list_test.c)
+checks dirty allocations and bounds. Test new meshes after a cold boot
+on hardware to exercise the RSP itself.
+
+For small untextured meshes with six or more palette entries the host
+records a single indexed draw with vertex colors. Repeated material changes
+can otherwise grow the static RDPQ buffers by 16 KiB on a mesh with only
+14 triangles. The packing step reuses indices within a material run and
+duplicates shared corners when the color changes. All lists share 12 KiB
+of scratch space at recording time. Meshes above 256 triangles or 768
+source vertices and textured meshes keep the material passes.
+
+In an instrumented Astralia run on ares v148 with 8 MiB, starting all
+eight mixer channels and drawing all 57 resident meshes left about 16 KB
+free with the original lists and 390 KB with the packed lists using the
+same game code. Each mesh was drawn separately at the same camera pose.
+All 57 framebuffer checksums matched. This measures emulator heap usage
+and one view per mesh. Repeat on hardware when changing the GL loader.
+
 ### Streamed room test
 
 The [room starter](../kengine-setup/templates/room/BakeRoom.kt) stores Tide

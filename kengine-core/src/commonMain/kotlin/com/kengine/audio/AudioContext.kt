@@ -1,7 +1,11 @@
 package com.kengine.audio
 
+import com.kengine.CommandBudget
+
 class AudioContext(commandCapacity: Int = 32) {
     private val commands = AudioCommandBuffer(commandCapacity)
+
+    val budget: CommandBudget get() = commands.budget
 
     val commandCount: Int
         get() = commands.count

@@ -4,7 +4,66 @@
 static int samples[8] = {0, 1500, 520, 0, 980, 120, 380, 917};
 static int remaining(int ch) { return samples[ch]; }
 
+static void check_voice(void) {
+    int16_t src[193];
+    for (int i = 0; i < 193; ++i) src[i] = (int16_t)(300*i - 28000);
+    int32_t whole[880] = {0}, split[880] = {0};
+    KenginePcmVoice a = {0}, b = {0};
+    kengine_pcm_start(&a, src, 193, 219, true);
+    kengine_pcm_start(&b, src, 193, 219, true);
+    kengine_pcm_add(&a, whole, 880);
+    // Exercise the steady-gain fast path and unaligned loop boundaries.
+    for (int i = 0; i < 880; i += 16) kengine_pcm_add(&b, split+i, 16);
+    assert(memcmp(whole, split, sizeof(whole)) == 0);
+    assert(a.pos == 880 % 193 && b.pos == a.pos && a.last == b.last);
+    assert(whole[193] == 219 * src[0]);
+
+    memset(whole, 0, sizeof(whole));
+    kengine_pcm_start(&a, src, 193, 170, false);
+    kengine_pcm_add(&a, whole, 880);
+    assert(whole[192] == src[192] * 170);
+    for (int i = 193; i < 880; ++i) assert(whole[i] == 0);
+    assert(a.pos == a.count && a.last == 0);
+}
+
+static void check_fades(void) {
+    const int16_t positive = 32767, negative = -32768;
+    KenginePcmVoice v = {0};
+    int32_t mix[5*128] = {0};
+    kengine_pcm_start(&v, &positive, 1, 255, true);
+    kengine_pcm_add(&v, mix, 128);
+    kengine_pcm_volume(&v, 0);
+    kengine_pcm_add(&v, mix+128, 128);
+    kengine_pcm_volume(&v, 255);
+    kengine_pcm_add(&v, mix+256, 128);
+    kengine_pcm_start(&v, &negative, 1, 255, true);
+    kengine_pcm_add(&v, mix+384, 128);
+    kengine_pcm_start(&v, NULL, 0, 0, false);
+    kengine_pcm_add(&v, mix+512, 128);
+    assert(mix[127] == positive * 255 && mix[255] == 0);
+    assert(mix[383] == mix[127] && mix[511] == negative * 255);
+    assert(mix[639] == 0 && v.last == 0);
+    for (int i = 1; i < 640; ++i) {
+        int gap = mix[i] - mix[i-1];
+        assert(gap > -132000 && gap < 132000);
+    }
+}
+
+static void check_limiter(void) {
+    assert(kengine_pcm_output(22000 * 256) == 22000);
+    int previous = 0;
+    for (int x = 0; x <= 8 * 32768; ++x) {
+        int output = kengine_pcm_output(x * 255);
+        assert(output >= previous && output < 32240);
+        assert(kengine_pcm_output(-x * 255) == -output);
+        previous = output;
+    }
+}
+
 int main(void) {
+    check_voice();
+    check_fades();
+    check_limiter();
     const int16_t src[] = { 13, -21, 34, -55 };
     int16_t dst[17];
     for (int loop = 0; loop < 2; ++loop) {

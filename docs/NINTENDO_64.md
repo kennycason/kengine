@@ -88,13 +88,39 @@ skip the remaining overdue ticks. Detect button edges in `update` using the
 previous mask. The overlay reports presented frames per second, so a 30 FPS
 scene can still advance the simulation at 60 Hz.
 
-For GL games with sound, the host submits audio commands and fills available
+With `showPerformanceOverlay` enabled, `CMD=210/446+0` means 210 render
+commands this draw, a peak of 446 and zero drops since boot. `A` uses the
+same format for the last audio tick, including every catch-up tick in its
+peak and drop total. The first line turns red after a drop. Missing GL
+resources count toward render drops. Audio drops count rejected commands,
+so a zero here does not rule out a playback underrun.
+
+`K` and `R` report Kotlin and rendering time in milliseconds. `F` counts
+frames, `H` shows used and total heap, and `MIN` is the least free heap
+sampled at the end of a frame, in KiB. Compare `H` at matching points on
+successive laps after loading the meshes. `S` counts updates skipped by the
+four-tick catch-up cap. Room packs also show a load count under `L`.
+
+By default, for GL games with sound the host submits audio commands and fills available
 buffers before recording a scene, after rendering and during long waits. This
 keeps the mixer's RSP work outside display list recording. Avoid blocking
 during a scene because it can drain the buffers. Channel zero sustains music.
 Notes and effects use seven more channels. The mixer prefers a free channel,
 then the sound closest to finishing. Other games keep the audio interrupt
 callback and three rotating channels for effects.
+
+Games with long updates or frequent voice changes can set
+`cpuAudioMixer.set(true)` in `kengineN64`. This mixes resident 22,050 Hz mono
+samples on the CPU with one looping channel and seven one-shots. The host
+fills the third audio buffer between frames while the first two play or
+wait for DMA. If an update runs long, an AI interrupt can refill the queue
+without touching the RSP. Each gain change takes about 6 ms. A soft limiter
+handles overlapping peaks. Check both frame time and the audio queue when
+enabling this option.
+
+N64 static libraries use `gc=noop` with the manual scheduler. No collection
+runs during play. Reuse objects and check heap use during a long session.
+See the [Astralia measurements](N64_PERFORMANCE.md#astralia-frame-and-audio-timing).
 
 ### Streaming rooms and keeping shared meshes
 
@@ -489,6 +515,9 @@ The `runN64` tasks use macOS `open -a ares`. Elsewhere load the built file
 in a suitable emulator.
 
 ### Check setup and game registration
+
+The host C tests cover argument packing, clock catch-up, PCM mixing,
+display-list recording and room loading. They run without an emulator.
 
 ```sh
 ./gradlew -Pkengine.enableNintendo64=true \

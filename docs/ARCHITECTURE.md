@@ -61,6 +61,23 @@ After a stall the clock runs up to four ticks by default, counts the excess in
 The [replay tests](../kengine-core/src/commonTest/kotlin/com/kengine/PortableFrameDriverTest.kt)
 compare 30, 60, 120 and irregular display rates.
 
+Each render and audio context owns a reusable
+[`CommandBudget`](../kengine-core/src/commonMain/kotlin/com/kengine/CommandBudget.kt).
+Use `render.budget.remaining` to leave slots for essential HUD elements.
+`count`, `remaining` and `dropped` describe the current draw or audio tick.
+`peak` is the largest number of slots used in any single sample and
+`totalDropped` accumulates rejected commands for the lifetime of the buffer.
+This includes unsupported render commands. For a full replay, check both
+`driver.render.budget.totalDropped` and `driver.audio.budget.totalDropped`
+after the last frame. This catches an overflow in an earlier catch-up tick
+even when the last audio buffer is empty.
+
+For a scripted game, subclass [`PortableReplay`](../kengine-core/src/commonMain/kotlin/com/kengine/PortableReplay.kt).
+Drive `game.update` from the replay's `update`, call `fail()` on a missed
+checkpoint, and optionally draw a label in `drawStatus`. The wrapper
+forwards the game's audio, drawing and lifecycle. Its `failed` flag also
+stays set after a dropped audio or render command, including the label.
+
 | Host | Default render / audio slots | Rendering |
 |---|---:|---|
 | [Desktop adapter](../kengine/src/nativeMain/kotlin/com/kengine/PortableGameAdapter.kt) | 256 / 32 | Portable SDL 2D. Supply an audio sink for sound |

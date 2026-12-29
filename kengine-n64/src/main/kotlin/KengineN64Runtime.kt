@@ -39,6 +39,8 @@ private class KengineN64Runtime {
     private val input = InputState()
     private val audio = AudioContext(AUDIO_COMMAND_CAPACITY)
     private val render = RenderContext(COMMAND_CAPACITY)
+    val renderBudget get() = render.budget
+    val audioBudget get() = audio.budget
     // C borrows these buffers from start until cleanup. Writing through
     // CPointer<IntVar>[i] allocates wrappers per field on the N64 compiler.
     // With gc=noop even a five-command frame would exhaust the heap.
@@ -252,3 +254,10 @@ fun kengineN64RuntimeDroppedRenderCommands(): Int {
 fun kengineN64RuntimeDroppedAudioCommands(): Int {
     return kengineN64Runtime.droppedAudioCommands()
 }
+
+// Read cumulative counters after drawing. AudioContext has already seen
+// all catch-up ticks, even when the last tick was silent.
+fun kengineN64RuntimePeakRenderCommands(): Int = kengineN64Runtime.renderBudget.peak
+fun kengineN64RuntimePeakAudioCommands(): Int = kengineN64Runtime.audioBudget.peak
+fun kengineN64RuntimeTotalDroppedRenderCommands(): Int = kengineN64Runtime.renderBudget.totalDropped
+fun kengineN64RuntimeTotalDroppedAudioCommands(): Int = kengineN64Runtime.audioBudget.totalDropped

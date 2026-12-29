@@ -103,11 +103,69 @@ class PortableFrameDriverTest {
         assertEquals(1, render.commandCount)
         assertEquals(3, render.droppedCommandCount)
         assertEquals(2, render.unsupportedCommandCount)
+        assertEquals(1, render.budget.peak)
+        assertEquals(0, render.budget.remaining)
+        assertEquals(3, render.budget.totalDropped)
         render.beginFrame(320, 240, supportsWorld3D = true)
+        assertEquals(1, render.budget.remaining)
         render.drawWorld3D(1, 2, 3, 4, 5, 6)
         assertEquals(1, render.commandCount)
         assertEquals(0, render.unsupportedCommandCount)
         assertEquals(0, render.droppedCommandCount)
+        assertEquals(3, render.budget.totalDropped)
+    }
+
+    @Test fun budgetsRetainAnEarlierOverflowAcrossCatchUpAndIdleFrames() {
+        val game = object : PortableGame {
+            var tick = 0
+            override fun update(input: InputState) { tick++ }
+            override fun audio(audio: AudioContext) {
+                repeat(if (tick == 2) 5 else 1) { audio.playSound(1) }
+            }
+            override fun draw(render: RenderContext) {
+                if (tick == 4) repeat(3) { render.clear(0) }
+            }
+            override fun cleanup() {}
+        }
+        val host = PortableFrameDriver(game, renderCapacity = 2, audioCapacity = 3)
+        val clock = FixedStepClock(60)
+        val sound = host.audio.budget
+        val picture = host.render.budget
+        assertEquals(4, host.advance(clock, 70_000_000L) {})
+        assertEquals(1, sound.count)
+        assertEquals(2, sound.remaining)
+        assertEquals(0, sound.dropped)
+        assertEquals(3, sound.peak)
+        assertEquals(2, sound.totalDropped)
+        assertEquals(2, picture.peak)
+        assertEquals(1, picture.totalDropped)
+        // Drawing again without a tick must not count the audio twice.
+        assertEquals(0, host.advance(clock, 0) {})
+        assertEquals(2, sound.totalDropped)
+        assertEquals(2, picture.totalDropped)
+        host.step(InputState())
+        assertEquals(0, picture.count)
+        assertEquals(2, picture.peak)
+        assertEquals(2, picture.totalDropped)
+        assertEquals(3, sound.peak)
+    }
+
+    @Test fun budgetsReflectActualBufferSizesAndIgnoreEmptyCommands() {
+        val audio = AudioContext(0)
+        val render = RenderContext(-1)
+        audio.playSound(0)
+        render.drawText("", 0, 0, -1)
+        assertEquals(1, audio.budget.capacity)
+        assertEquals(1, render.budget.capacity)
+        assertEquals(1, audio.budget.remaining)
+        assertEquals(0, render.budget.peak)
+        audio.loopMusic(2)
+        audio.stopMusic()
+        assertEquals(1, audio.droppedCommandCount)
+        audio.beginFrame()
+        assertEquals(1, audio.budget.totalDropped)
+        assertEquals(0, audio.droppedCommandCount)
+        assertEquals(1, audio.budget.remaining)
     }
 
     @Test fun replayMatchesAllFieldsTextAudioAndStorage() {

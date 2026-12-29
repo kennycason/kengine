@@ -1,18 +1,16 @@
 package com.kengine.audio
 
+import com.kengine.CommandBudget
+
 class AudioCommandBuffer(capacity: Int = 32) {
-    private val commandCapacity = capacity.coerceAtLeast(1)
-    private val values = IntArray(commandCapacity * FIELD_COUNT)
+    val budget = CommandBudget(capacity)
+    private val values = IntArray(budget.capacity * FIELD_COUNT)
 
-    var count: Int = 0
-        private set
-
-    var dropped: Int = 0
-        private set
+    val count: Int get() = budget.count
+    val dropped: Int get() = budget.dropped
 
     fun reset() {
-        count = 0
-        dropped = 0
+        budget.beginSample()
     }
 
     fun loopMusic(assetId: Int, volume: Int = MAX_VOLUME) {
@@ -52,17 +50,13 @@ class AudioCommandBuffer(capacity: Int = 32) {
     }
 
     private fun add(type: Int, assetId: Int, volume: Int, param: Int) {
-        if (count >= commandCapacity) {
-            dropped += 1
-            return
-        }
-
-        val offset = count * FIELD_COUNT
+        val index = budget.reserve()
+        if (index < 0) return
+        val offset = index * FIELD_COUNT
         values[offset + FIELD_TYPE] = type
         values[offset + FIELD_ASSET_ID] = assetId
         values[offset + FIELD_VOLUME] = volume
         values[offset + FIELD_PARAM] = param
-        count += 1
     }
 
     companion object {

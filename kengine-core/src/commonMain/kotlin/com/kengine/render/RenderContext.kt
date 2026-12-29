@@ -1,5 +1,7 @@
 package com.kengine.render
 
+import com.kengine.CommandBudget
+
 class RenderContext(commandCapacity: Int = 128) {
     private val commands = RenderCommandBuffer(commandCapacity)
 
@@ -8,6 +10,8 @@ class RenderContext(commandCapacity: Int = 128) {
 
     var height: Int = 1
         private set
+
+    val budget: CommandBudget get() = commands.budget
 
     val commandCount: Int
         get() = commands.count
@@ -21,7 +25,7 @@ class RenderContext(commandCapacity: Int = 128) {
         private set
 
     val droppedCommandCount: Int
-        get() = commands.dropped + unsupportedCommandCount
+        get() = commands.dropped
 
     // Unrestricted by default for existing recorders and command buffer tests.
     fun beginFrame(width: Int, height: Int) = beginFrame(width, height, supportsWorld3D = true)
@@ -81,6 +85,7 @@ class RenderContext(commandCapacity: Int = 128) {
     ) {
         if (!supportsWorld3D) {
             unsupportedCommandCount++
+            budget.reject()
             return
         }
         commands.drawWorld3D(meshId, cameraX, cameraY, cameraZ, cameraYaw, cameraPitch, projectionDistance)
@@ -98,6 +103,7 @@ class RenderContext(commandCapacity: Int = 128) {
     ) {
         if (!supportsWorld3D) {
             unsupportedCommandCount++
+            budget.reject()
             return
         }
         commands.drawMesh3D(meshId, x, y, z, yaw, pitch, scale)

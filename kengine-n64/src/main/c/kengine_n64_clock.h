@@ -4,7 +4,7 @@
 /* Keep the original deadline across late frames. libdragon's 32-bit Count
  * register wraps, so compare times with signed differences, never now < next.
  * Wait before polling the controller. Always draw after at least one update. */
-static inline int kengine_updates_due(uint32_t* next, void (*idle)(void)) {
+static inline int kengine_updates_due(uint32_t* next, uint32_t* skipped, void (*idle)(void)) {
     const uint32_t period = TICKS_PER_SECOND / KENGINE_N64_UPDATE_HZ;
     const uint32_t slice = TICKS_PER_SECOND / 60;
     uint32_t now = TICKS_READ();
@@ -22,5 +22,7 @@ static inline int kengine_updates_due(uint32_t* next, void (*idle)(void)) {
     }
     uint32_t due = 1 + (now - *next) / period;
     *next += due * period;
-    return due > 4 ? 4 : (int)due;
+    if (due <= 4) return (int)due;
+    *skipped += due - 4;
+    return 4;
 }

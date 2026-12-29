@@ -28,6 +28,7 @@
 #include <GL/glu.h>
 #include <GL/gl_integration.h>
 #include <math.h>
+#include "kengine_n64_gl_list.h"
 #endif
 
 #ifndef KENGINE_N64_C_ONLY
@@ -114,7 +115,7 @@ int kengine_n64_vsnprintf_o64(char* destination, size_t capacity,
 #define STICK_DEADZONE 20
 
 #define KENGINE_AUDIO_SAMPLE_RATE 22050
-#ifdef KENGINE_N64_USE_GL
+#if defined(KENGINE_N64_USE_GL) || defined(KENGINE_N64_CPU_MIXER)
 #define KENGINE_AUDIO_NUM_CHANNELS 8
 #else
 #define KENGINE_AUDIO_NUM_CHANNELS 4
@@ -125,8 +126,84 @@ int kengine_n64_vsnprintf_o64(char* destination, size_t capacity,
 #define KENGINE_PERF_OVERLAY_Y 2
 #define KENGINE_PERF_OVERLAY_LINE_HEIGHT 10
 
-/* In-memory PCM waveform for the mixer */
 #ifdef KENGINE_N64_SOUND_ASSETS
+#ifdef KENGINE_N64_CPU_MIXER
+static KenginePcmVoice voices[KENGINE_AUDIO_NUM_CHANNELS];
+static int music_id;
+
+static int kengine_voice_remaining(int channel) {
+    return voices[channel].count - voices[channel].pos;
+}
+
+/* Two buffers play on AI and a third is normally filled between frames.
+ * libdragon 69d4326 calls the most recently registered AI handler first,
+ * before it releases the completed buffer. A free slot at that point
+ * means the game missed a refill (e.g. during world generation).
+ * The interrupt can safely finish that work without using the RSP. */
+static volatile bool pcm_writing;
+
+static void kengine_mix_pcm(KenginePcmVoice *channels, int32_t *mix,
+                            int16_t *buffer, size_t samples) {
+    while (samples) {
+        int n = samples > 128 ? 128 : (int)samples;
+        memset(mix, 0, n * sizeof(*mix));
+        for (int i = 0; i < KENGINE_AUDIO_NUM_CHANNELS; ++i)
+            kengine_pcm_add(&channels[i], mix, n);
+        for (int i = 0; i < n; ++i) {
+            int16_t sample = kengine_pcm_output(mix[i]);
+            *buffer++ = sample;
+            *buffer++ = sample;
+        }
+        samples -= n;
+    }
+}
+
+static void kengine_fill_audio(void) {
+    // A refill already in progress owns both the voice cursors and the
+    // SDK write pointer. It will queue its block as soon as it finishes.
+    if (pcm_writing) return;
+    pcm_writing = true;
+    if (audio_can_write()) {
+        static int32_t mix[128];
+        int16_t *buffer = audio_write_begin();
+        kengine_mix_pcm(voices, mix, buffer, audio_get_buffer_length());
+        audio_write_end();
+    }
+    pcm_writing = false;
+}
+
+static void kengine_audio_init(void) {
+    audio_init(KENGINE_AUDIO_SAMPLE_RATE, 3);
+    audio_write_silence();
+    audio_write_silence();
+    register_AI_handler(kengine_fill_audio);
+}
+
+static void kengine_pcm_command(int type, int id, int volume) {
+    KenginePcmVoice *music = &voices[KENGINE_AUDIO_MUSIC_CHANNEL];
+    if (type == KENGINE_AUDIO_STOP_MUSIC) {
+        if (music_id && (!id || id == music_id)) {
+            kengine_pcm_start(music, NULL, 0, 0, false);
+            music_id = 0;
+        }
+        return;
+    }
+    bool loop = type == KENGINE_AUDIO_LOOP_MUSIC;
+    if (!loop && type != KENGINE_AUDIO_PLAY_SOUND) return;
+    if (loop && music_id && music_id == id) {
+        kengine_pcm_volume(music, volume);
+        return;
+    }
+    const KengineN64SoundAsset *asset = kengine_n64_find_sound_asset(id);
+    if (!asset) return;
+    int ch = loop ? KENGINE_AUDIO_MUSIC_CHANNEL :
+        kengine_voice(KENGINE_AUDIO_NUM_CHANNELS, kengine_voice_remaining);
+    kengine_pcm_start(&voices[ch], (const int16_t *)asset->data_start,
+        (int)(asset->data_end - asset->data_start) / 2, volume, loop);
+    if (loop) music_id = id;
+}
+#else
+/* In-memory PCM waveform for the RSP mixer */
 typedef struct {
     waveform_t wave;
     const int16_t* samples;
@@ -251,13 +328,22 @@ static void kengine_stop_music(int asset_id) {
     g_current_music_volume = -1;
 }
 
+#endif
+
 static void execute_audio_commands(int* commands, int command_count) {
+#ifdef KENGINE_N64_CPU_MIXER
+    // Publish all voices of one musical tick together to the AI callback.
+    disable_interrupts();
+#endif
     for (int i = 0; i < command_count; i++) {
         int base = i * KENGINE_AUDIO_FIELD_COUNT;
         int type = commands[base + KENGINE_AUDIO_FIELD_TYPE];
         int asset_id = commands[base + KENGINE_AUDIO_FIELD_ASSET_ID];
         int volume = commands[base + KENGINE_AUDIO_FIELD_VOLUME];
 
+#ifdef KENGINE_N64_CPU_MIXER
+        kengine_pcm_command(type, asset_id, volume);
+#else
         switch (type) {
             case KENGINE_AUDIO_LOOP_MUSIC:
                 kengine_loop_music(asset_id, volume);
@@ -271,7 +357,11 @@ static void execute_audio_commands(int* commands, int command_count) {
             default:
                 break;
         }
+#endif
     }
+#ifdef KENGINE_N64_CPU_MIXER
+    enable_interrupts();
+#endif
 }
 #endif
 
@@ -807,10 +897,6 @@ static int elapsed_us(uint32_t start, uint32_t end) {
     return TIMER_MICROS(TICKS_DISTANCE(start, end));
 }
 
-static int us_to_ms_rounded(int us) {
-    return (us + 500) / 1000;
-}
-
 /* ---------------------------------------------------------------------------
  * Native 3D world renderer — projects vertices in C, renders via rdpq/software
  * --------------------------------------------------------------------------- */
@@ -852,7 +938,6 @@ static int w3d_bucket_next[WORLD3D_MAX_VISIBLE];
 #endif
 #define WORLD3D_GL_MAX_MESHES (KENGINE_N64_RESIDENT_MESH_COUNT > 0 ? KENGINE_N64_RESIDENT_MESH_COUNT : 1)
 #define WORLD3D_GL_MAX_TEXTURES 32
-#define WORLD3D_GL_INDEX_BATCH_TRIANGLES 256
 
 /* Generated positions use integer game units and UVs use 1/1024 units. Pack
  * both into libdragon's signed 16-bit fixed-point vertex format. Positions are
@@ -974,6 +1059,22 @@ static void w3d_gl_submit_mesh(
 
     glEnableClientState(GL_VERTEX_ARRAY);
     glVertexHalfFixedPrecisionN64(WORLD3D_GL_VERTEX_PRECISION);
+    static KengineGlColorBatch batch;
+    if (kengine_pack_color_batch(mesh, &batch, draw_indices)) {
+        glDisable(GL_TEXTURE_2D);
+        glDisableClientState(GL_TEXTURE_COORD_ARRAY);
+        glDisable(GL_ALPHA_TEST);
+        glDisable(GL_BLEND);
+        glDepthFunc(GL_LESS);
+        glDepthMask(GL_TRUE);
+        glVertexPointer(3, GL_HALF_FIXED_N64, sizeof(KengineGlColorVertex), batch.vertices[0].xyz);
+        glEnableClientState(GL_COLOR_ARRAY);
+        glColorPointer(4, GL_SHORT, sizeof(KengineGlColorVertex), batch.vertices[0].rgba);
+        glDrawElements(GL_TRIANGLES, tc * 3, GL_UNSIGNED_SHORT, draw_indices);
+        glDisableClientState(GL_COLOR_ARRAY);
+        glDisableClientState(GL_VERTEX_ARRAY);
+        return;
+    }
     glVertexPointer(
         3,
         GL_HALF_FIXED_N64,
@@ -1105,9 +1206,11 @@ static void w3d_gl_prepare_mesh_list(KengineWorldGlResources* resources) {
     GLuint list = glGenLists(1);
     if (list == 0) return;
 
+    kengine_recording_mesh = true;
     glNewList(list, GL_COMPILE);
     w3d_gl_submit_mesh(resources->mesh, resources);
     glEndList();
+    kengine_recording_mesh = false;
 
     resources->display_list = list;
 }
@@ -1329,6 +1432,11 @@ static void draw_world_3d(
 
 #endif /* KENGINE_N64_WORLD_MESH */
 
+#ifndef KENGINE_N64_C_ONLY
+static int us_to_ms_rounded(int us) {
+    return (us + 500) / 1000;
+}
+
 static void draw_perf_overlay_line(surface_t* disp, const char* text, int line, uint32_t color) {
     draw_text(
         disp,
@@ -1343,56 +1451,54 @@ static void draw_perf_overlay_line(surface_t* disp, const char* text, int line, 
 static void draw_perf_overlay(
     surface_t* disp,
     int frame,
-    int step_count,
     int render_count,
-    int render_dropped,
     int audio_count,
-    int audio_dropped,
+    uint32_t skipped_ticks,
     KengineFrameTiming timing
 ) {
 #ifdef KENGINE_N64_HIDE_PERF
     return;
 #endif
+    // The Kotlin budgets retain every tick, even if only the last one
+    // submitted sound on this frame. Missing GL resources are host drops.
+    unsigned render_peak = kengine_n64_kotlin_kengineN64RuntimePeakRenderCommands();
+    unsigned audio_peak = kengine_n64_kotlin_kengineN64RuntimePeakAudioCommands();
+    unsigned render_drops = kengine_n64_kotlin_kengineN64RuntimeTotalDroppedRenderCommands();
+    unsigned audio_drops = kengine_n64_kotlin_kengineN64RuntimeTotalDroppedAudioCommands();
+#if defined(KENGINE_N64_USE_GL) && defined(KENGINE_N64_WORLD_MESH)
+    static unsigned mesh_drops;
+    mesh_drops += w3d_gl_dropped;
+    render_drops += mesh_drops;
+#endif
     char buf[80];
     uint32_t color = graphics_make_color(0x9A, 0xF0, 0xB8, 0xC0);
-    int fps_x10 = (int)(display_get_fps() * 10.0f + 0.5f);
-    int fps = (fps_x10 + 5) / 10;
+    uint32_t warning = graphics_make_color(255, 100, 80, 255);
+    int fps = (int)(display_get_fps() + 0.5f);
     heap_stats_t heap;
     sys_get_heap_stats(&heap);
-    unsigned long heap_used_k = (unsigned long)(heap.used / 1024);
-    unsigned long heap_total_k = (unsigned long)(heap.total / 1024);
+    static size_t least_free = SIZE_MAX;
+    size_t available = heap.total - heap.used;
+    if (available < least_free) least_free = available;
 
-    snprintf(
-        buf,
-        sizeof(buf),
-        "FPS=%d CMD=%d+%d K=%d R=%d",
-        fps,
-        render_count,
-        render_dropped,
-        us_to_ms_rounded(timing.kotlin_us),
-        us_to_ms_rounded(timing.render_us)
-    );
-    draw_perf_overlay_line(disp, buf, 0, color);
+    snprintf(buf, sizeof(buf), "FPS=%d CMD=%d/%u+%u A=%d/%u+%u K=%d R=%d",
+             fps, render_count, render_peak, render_drops,
+             audio_count, audio_peak, audio_drops,
+             us_to_ms_rounded(timing.kotlin_us), us_to_ms_rounded(timing.render_us));
+    draw_perf_overlay_line(disp, buf, 0, (render_drops || audio_drops) ? warning : color);
 
-    snprintf(
-        buf,
-        sizeof(buf),
-        "F=%d H=%lu/%luK",
-        frame,
-        heap_used_k,
-        heap_total_k
-    );
+    snprintf(buf, sizeof(buf), "F=%d H=%u/%uK MIN=%uK S=%u", frame,
+             (unsigned)(heap.used / 1024), (unsigned)(heap.total / 1024),
+             (unsigned)(least_free / 1024), (unsigned)skipped_ticks);
 #ifdef KENGINE_N64_ROOM_PACK
     size_t used = strlen(buf);
     snprintf(buf + used, sizeof(buf) - used, " L=%u", room_loads);
 #endif
     draw_perf_overlay_line(disp, buf, 1, color);
 #if defined(KENGINE_N64_USE_GL) && defined(KENGINE_N64_WORLD_MESH)
-    if (w3d_gl_dropped) {
-        draw_perf_overlay_line(disp, "WORLD OR MESH UNAVAILABLE", 2, graphics_make_color(255, 100, 80, 255));
-    }
+    if (w3d_gl_dropped) draw_perf_overlay_line(disp, "WORLD OR MESH UNAVAILABLE", 2, warning);
 #endif
 }
+#endif /* !KENGINE_N64_C_ONLY */
 
 static void draw_vertical_gradient(surface_t* disp, int top_color, int bottom_color, int pulse) {
     (void)pulse;
@@ -1762,7 +1868,7 @@ int main(void) {
      * Cache the result before Kotlin starts with interrupts masked. */
     if (rtc_init()) boot_seconds = (uint32_t)time(NULL);
 #endif
-#ifdef KENGINE_N64_SOUND_ASSETS
+#if defined(KENGINE_N64_SOUND_ASSETS) && !defined(KENGINE_N64_CPU_MIXER)
     kengine_audio_init();
 #endif
 
@@ -1775,8 +1881,13 @@ int main(void) {
     int* audio_commands = kengine_n64_kotlin_kengineN64RuntimeAudioBuffer();
     enable_interrupts();
     if (!render_commands || !audio_commands) return 1;
+#if defined(KENGINE_N64_SOUND_ASSETS) && defined(KENGINE_N64_CPU_MIXER)
+    // Start AI only when interrupts can service the new queue.
+    kengine_audio_init();
+#endif
 
     int frame = 0;
+    uint32_t skipped_ticks = 0;
 #ifdef KENGINE_N64_UPDATE_HZ
     uint32_t next_update = TICKS_READ();
 #endif
@@ -1784,10 +1895,10 @@ int main(void) {
     while (1) {
         surface_t* disp = display_get();
 #ifdef KENGINE_N64_UPDATE_HZ
-#if defined(KENGINE_N64_USE_GL) && defined(KENGINE_N64_SOUND_ASSETS)
-        int updates = kengine_updates_due(&next_update, kengine_fill_audio);
+#if defined(KENGINE_N64_SOUND_ASSETS) && (defined(KENGINE_N64_USE_GL) || defined(KENGINE_N64_CPU_MIXER))
+        int updates = kengine_updates_due(&next_update, &skipped_ticks, kengine_fill_audio);
 #else
-        int updates = kengine_updates_due(&next_update, NULL);
+        int updates = kengine_updates_due(&next_update, &skipped_ticks, NULL);
 #endif
 #endif
         uint32_t work_start = TICKS_READ();
@@ -1814,21 +1925,16 @@ int main(void) {
 #endif
         int step_count = kotlin_runtime_step(frame, input_mask);
         int render_count = 0;
-        int render_dropped = 0;
         int audio_count = 0;
-        int audio_dropped = 0;
         if (step_count >= 0) {
             render_count = kengine_n64_kotlin_kengineN64RuntimeCopyCommands(KENGINE_RENDER_MAX_COMMANDS);
-            render_dropped = kengine_n64_kotlin_kengineN64RuntimeDroppedRenderCommands();
             audio_count = kengine_n64_kotlin_kengineN64RuntimeCopyAudioCommands(KENGINE_AUDIO_MAX_COMMANDS);
-            audio_dropped = kengine_n64_kotlin_kengineN64RuntimeDroppedAudioCommands();
         }
         uint32_t phase_end = TICKS_READ();
         timing.kotlin_us = elapsed_us(phase_start, phase_end);
 
-#if defined(KENGINE_N64_USE_GL) && defined(KENGINE_N64_SOUND_ASSETS)
-        // A slow update or a wait for display_get can consume a buffer. Feed
-        // the mixer before starting the next uninterruptible GL recording.
+#if defined(KENGINE_N64_SOUND_ASSETS) && (defined(KENGINE_N64_USE_GL) || defined(KENGINE_N64_CPU_MIXER))
+        // Prepare the next audio block before starting a scene.
         if (audio_count > 0) execute_audio_commands(audio_commands, audio_count);
         kengine_fill_audio();
 #endif
@@ -1921,8 +2027,7 @@ int main(void) {
             phase_end = TICKS_READ();
             timing.render_us = elapsed_us(phase_start, phase_end);
             timing.total_us = elapsed_us(work_start, TICKS_READ());
-            draw_perf_overlay(disp, frame, step_count, render_count, render_dropped + w3d_gl_dropped,
-                              audio_count, audio_dropped, timing);
+            draw_perf_overlay(disp, frame, render_count, audio_count, skipped_ticks, timing);
             display_show(disp);
         }
 #else
@@ -1935,14 +2040,13 @@ int main(void) {
         timing.render_us = elapsed_us(phase_start, phase_end);
 
         timing.total_us = elapsed_us(work_start, TICKS_READ());
-        draw_perf_overlay(disp, frame, step_count, render_count, render_dropped,
-                          audio_count, audio_dropped, timing);
+        draw_perf_overlay(disp, frame, render_count, audio_count, skipped_ticks, timing);
         display_show(disp);
 #endif
 
         phase_start = phase_end;
 #ifdef KENGINE_N64_SOUND_ASSETS
-#ifdef KENGINE_N64_USE_GL
+#if defined(KENGINE_N64_USE_GL) || defined(KENGINE_N64_CPU_MIXER)
         kengine_fill_audio();
 #else
         if (audio_count > 0) execute_audio_commands(audio_commands, audio_count);
