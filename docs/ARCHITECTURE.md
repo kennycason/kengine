@@ -42,10 +42,24 @@ try {
 }
 ```
 
-Advance state in `update`. Consume queued sounds in `audio`. Capture the
-previous button mask or copy input if it must survive the tick. Hosts reset
+Advance state in `update`. Consume queued sounds in `audio`. Hosts reset
 the same input object. Use stable `RenderAssetId` and `AudioAssetId` values.
 In-memory test storage does not simulate console capacity or persistence.
+
+Keep one [`InputEdges`](../kengine-core/src/commonMain/kotlin/com/kengine/input/InputEdges.kt)
+per player and call `edges.update(input)` first in every simulation tick,
+including menus. `edges.justPressed(A)` and `edges.justReleased(A)` report
+transitions. `edges.isHeld(A)` includes the first tick. A stick crossing
+such as `edges.justTilted(UP, 650)` is independent of the digital Up bit.
+Use `input.horizontalDirection(300)` for stick steering with digital fallback.
+Thresholds are strict. Use `leftStickMagnitudeSquared` for a radial dead zone
+and `leftStickMagnitude` for integer length when aiming.
+
+For a menu, keep an [`InputRepeat`](../kengine-core/src/commonMain/kotlin/com/kengine/input/InputRepeat.kt)
+per repeating control. `InputRepeat(delayTicks = 24, intervalTicks = 4)`
+emits a held value at ticks 0, 24, 28 and so on. Pass the signed step to
+`update` every tick. A changed step fires immediately. Pass zero or call
+`reset()` when leaving the menu.
 
 [`InputTrace`](../kengine-core/src/commonMain/kotlin/com/kengine/input/InputTrace.kt)
 stores three integers per tick, the mask and two stick axes. A full trace returns
@@ -93,6 +107,30 @@ input and overflow, then check the
 [Switch C host](../kengine-nintendo-switch/src/main/c/main.c) and
 [N64 C host](../kengine-n64/src/main/c/main.c). An accepted command in Kotlin
 can still be ignored by a host. See [known differences](FRAMEWORK_REVIEW.md#3-strengthen-the-portable-game-loop).
+
+### Drawing a portable HUD
+
+The [HUD helpers](../kengine-core/src/commonMain/kotlin/com/kengine/render/HudText.kt)
+in `com.kengine.render` use the built-in bitmap font at scale 1 by default.
+`drawCenteredText` and `drawRightAlignedText` each submit a single label.
+They use `textWidth` to measure a single line of ASCII. The default six-pixel
+cell includes spaces, matching N64. For SDL or Switch spacing, pass
+`spaceWidth = 4` to both measurement and drawing.
+
+```kotlin
+render.drawDecimalRight(score, right = 74, y = 8, color = white)
+render.drawHex(seed, 8, 20, white, digitCount = 6, advance = 7)
+val x = (render.width - elapsedTimeWidth(ticks)) / 2
+render.drawElapsedTime(ticks, x, 8, white, accentColor = gold)
+```
+
+Numbers reuse glyph strings and cost one text command per glyph. The timer
+uses 60 ticks per second by default. Pass the same scale and tick rate to
+both functions. It truncates to hundredths and grows from `59:59.98` to
+`1:00:00.00` at the first hour. Budget eight slots before an hour, then one
+more for the separator and one per hour digit. For small effects,
+[`drawStar` and `drawSpark`](../kengine-core/src/commonMain/kotlin/com/kengine/render/Sparks.kt)
+use three and two ordinary shape commands respectively.
 
 ### Sequencing music and effects
 

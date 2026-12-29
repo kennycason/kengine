@@ -53,6 +53,47 @@ class InputState(initialMask: Int = 0) {
         return value
     }
 
+    /** Prefer a deliberate stick movement. At or below the threshold use the digital axis. */
+    fun horizontalDirection(stickThreshold: Int): Int {
+        require(stickThreshold in 0..ANALOG_AXIS_MAX)
+        return when {
+            leftStickX > stickThreshold -> 1
+            leftStickX < -stickThreshold -> -1
+            else -> axis(InputButton.LEFT, InputButton.RIGHT)
+        }
+    }
+
+    /** Test a single direction. Opposite digital directions can both be held. */
+    fun isDirectionPressed(direction: InputButton, stickThreshold: Int): Boolean =
+        stickBeyond(direction, stickThreshold) || isPressed(direction)
+
+    internal fun stickBeyond(direction: InputButton, threshold: Int): Boolean {
+        require(threshold in 0..ANALOG_AXIS_MAX)
+        return when (direction) {
+            InputButton.LEFT, InputButton.DPAD_LEFT -> leftStickX < -threshold
+            InputButton.RIGHT, InputButton.DPAD_RIGHT -> leftStickX > threshold
+            InputButton.UP, InputButton.DPAD_UP -> leftStickY > threshold
+            InputButton.DOWN, InputButton.DPAD_DOWN -> leftStickY < -threshold
+            else -> throw IllegalArgumentException("Expected a directional button")
+        }
+    }
+
+    /** Compare with a squared radius before computing a unit direction. */
+    val leftStickMagnitudeSquared: Int get() = leftStickX * leftStickX + leftStickY * leftStickY
+
+    /** Integer length, rounded down. A diagonal can exceed [ANALOG_AXIS_MAX]. */
+    val leftStickMagnitude: Int
+        get() {
+            val square = leftStickMagnitudeSquared
+            var low = 0
+            var high = 2 * ANALOG_AXIS_MAX
+            while (high - low > 1) {
+                val mid = (low + high) / 2
+                if (mid * mid <= square) low = mid else high = mid
+            }
+            return low
+        }
+
     companion object {
         const val ANALOG_AXIS_MAX = 1000
 

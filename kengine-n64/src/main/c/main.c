@@ -2,6 +2,7 @@
 #include <stdbool.h>
 #include <string.h>
 #include <libdragon.h>
+#include "kengine_n64_input.h"
 #if __has_include(<entropy.h>)
 #include <entropy.h>
 #endif
@@ -61,21 +62,6 @@ int kengine_n64_vsnprintf_o64(char* destination, size_t capacity,
 #define FB_WIDTH 320
 #define FB_HEIGHT 240
 
-#define KENGINE_INPUT_LEFT 1
-#define KENGINE_INPUT_RIGHT (1 << 1)
-#define KENGINE_INPUT_UP (1 << 2)
-#define KENGINE_INPUT_DOWN (1 << 3)
-#define KENGINE_INPUT_A (1 << 4)
-#define KENGINE_INPUT_B (1 << 5)
-#define KENGINE_INPUT_START (1 << 6)
-#define KENGINE_INPUT_C_UP (1 << 7)
-#define KENGINE_INPUT_C_DOWN (1 << 8)
-#define KENGINE_INPUT_L (1 << 9)
-#define KENGINE_INPUT_R (1 << 10)
-#define KENGINE_INPUT_Z (1 << 11)
-#define KENGINE_INPUT_C_LEFT (1 << 12)
-#define KENGINE_INPUT_C_RIGHT (1 << 13)
-
 #define KENGINE_RENDER_CLEAR 1
 #define KENGINE_RENDER_FILL_RECT 2
 #define KENGINE_RENDER_VERTICAL_GRADIENT 3
@@ -111,8 +97,6 @@ int kengine_n64_vsnprintf_o64(char* destination, size_t capacity,
 #define KENGINE_N64_STORAGE_MAX_SLOTS 16
 #define KENGINE_N64_STORAGE_KEY_MAX 32
 #define KENGINE_N64_STORAGE_VALUE_MAX 512
-
-#define STICK_DEADZONE 20
 
 #define KENGINE_AUDIO_SAMPLE_RATE 22050
 #if defined(KENGINE_N64_USE_GL) || defined(KENGINE_N64_CPU_MIXER)
@@ -1581,38 +1565,6 @@ static void draw_sprite(surface_t* disp, int sprite_id, int x, int y, int width,
 }
 #endif
 
-static int translate_input(joypad_inputs_t inputs, joypad_buttons_t held, joypad_buttons_t pressed) {
-    uint32_t mask = 0;
-
-    if (held.d_left || pressed.d_left || inputs.stick_x < -STICK_DEADZONE) mask |= KENGINE_INPUT_LEFT;
-    if (held.d_right || pressed.d_right || inputs.stick_x > STICK_DEADZONE) mask |= KENGINE_INPUT_RIGHT;
-    if (held.d_up || pressed.d_up || inputs.stick_y > STICK_DEADZONE) mask |= KENGINE_INPUT_UP;
-    if (held.d_down || pressed.d_down || inputs.stick_y < -STICK_DEADZONE) mask |= KENGINE_INPUT_DOWN;
-    if (held.a || pressed.a) mask |= KENGINE_INPUT_A;
-    if (held.b || pressed.b) mask |= KENGINE_INPUT_B;
-    if (held.start || pressed.start) mask |= KENGINE_INPUT_START;
-    if (held.c_up || pressed.c_up) mask |= KENGINE_INPUT_C_UP;
-    if (held.c_down || pressed.c_down) mask |= KENGINE_INPUT_C_DOWN;
-    if (held.c_left || pressed.c_left) mask |= KENGINE_INPUT_C_LEFT;
-    if (held.c_right || pressed.c_right) mask |= KENGINE_INPUT_C_RIGHT;
-    if (held.l || pressed.l) mask |= KENGINE_INPUT_L;
-    if (held.r || pressed.r) mask |= KENGINE_INPUT_R;
-    if (held.z || pressed.z) mask |= KENGINE_INPUT_Z;
-
-    // Keep both components of an active stick for shallow aiming angles. The
-    // digital directions above still have their own per-axis thresholds.
-    bool stick_active = inputs.stick_x < -STICK_DEADZONE || inputs.stick_x > STICK_DEADZONE ||
-                        inputs.stick_y < -STICK_DEADZONE || inputs.stick_y > STICK_DEADZONE;
-    int stick_x = stick_active ? inputs.stick_x : 0;
-    int stick_y = stick_active ? inputs.stick_y : 0;
-    /* Buttons occupy bits 0..13. Keep bit 31 clear so the packed word remains
-     * non-negative across the experimental O64/O32 Kotlin ABI boundary. */
-    mask |= (uint32_t)(uint8_t)stick_x << 14;
-    mask |= (uint32_t)(uint8_t)stick_y << 22;
-
-    return (int)mask;
-}
-
 static void execute_render_commands(
     surface_t* disp,
     int* commands,
@@ -1758,10 +1710,10 @@ int main(void) {
         joypad_buttons_t pressed = joypad_get_buttons_pressed(JOYPAD_PORT_1);
 
         int dx = 0, dy = 0;
-        if (held.d_left || inputs.stick_x < -STICK_DEADZONE) dx = -2;
-        if (held.d_right || inputs.stick_x > STICK_DEADZONE) dx = 2;
-        if (held.d_up || inputs.stick_y > STICK_DEADZONE) dy = -2;
-        if (held.d_down || inputs.stick_y < -STICK_DEADZONE) dy = 2;
+        if (held.d_left || inputs.stick_x < -KENGINE_STICK_DEADZONE) dx = -2;
+        if (held.d_right || inputs.stick_x > KENGINE_STICK_DEADZONE) dx = 2;
+        if (held.d_up || inputs.stick_y > KENGINE_STICK_DEADZONE) dy = -2;
+        if (held.d_down || inputs.stick_y < -KENGINE_STICK_DEADZONE) dy = 2;
 
         square_x += dx;
         square_y += dy;
@@ -1893,7 +1845,7 @@ int main(void) {
         joypad_inputs_t inputs = joypad_get_inputs(JOYPAD_PORT_1);
         joypad_buttons_t held = joypad_get_buttons_held(JOYPAD_PORT_1);
         joypad_buttons_t pressed = joypad_get_buttons_pressed(JOYPAD_PORT_1);
-        int input_mask = translate_input(inputs, held, pressed);
+        int input_mask = kengine_pack_input(inputs, held, pressed);
 
         uint32_t phase_start = TICKS_READ();
 #ifdef KENGINE_N64_UPDATE_HZ

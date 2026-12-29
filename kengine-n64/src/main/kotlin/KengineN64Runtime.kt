@@ -1,7 +1,6 @@
 @file:OptIn(kotlinx.cinterop.ExperimentalForeignApi::class)
 
 import com.kengine.audio.AudioContext
-import com.kengine.input.InputButton
 import com.kengine.input.InputState
 import com.kengine.PortableGame
 import com.kengine.render.RenderContext
@@ -13,24 +12,11 @@ import kotlinx.cinterop.Pinned
 import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.pin
 
-private const val INPUT_LEFT = 1
-private const val INPUT_RIGHT = 1 shl 1
-private const val INPUT_UP = 1 shl 2
-private const val INPUT_DOWN = 1 shl 3
-private const val INPUT_A = 1 shl 4
-private const val INPUT_B = 1 shl 5
-private const val INPUT_START = 1 shl 6
-private const val INPUT_C_UP = 1 shl 7
-private const val INPUT_C_DOWN = 1 shl 8
-private const val INPUT_L = 1 shl 9
-private const val INPUT_R = 1 shl 10
-private const val INPUT_Z = 1 shl 11
-private const val INPUT_C_LEFT = 1 shl 12
-private const val INPUT_C_RIGHT = 1 shl 13
 // Buttons occupy bits 0..13. Two signed-byte stick axes use bits 14..29,
 // deliberately leaving the sign bit clear across the experimental ABI bridge.
 private const val INPUT_STICK_X_SHIFT = 14
-private const val INPUT_STICK_Y_SHIFT = 22
+private const val INPUT_STICK_Y_SHIFT = INPUT_STICK_X_SHIFT + 8
+private const val INPUT_BUTTONS = (1 shl INPUT_STICK_X_SHIFT) - 1
 private const val N64_STICK_MAX = 85
 private const val COMMAND_CAPACITY = 512
 private const val AUDIO_COMMAND_CAPACITY = 16
@@ -155,21 +141,8 @@ private class KengineN64Runtime {
     }
 
     private fun inputFromMask(inputMask: Int) {
-        input.reset()
-        input.set(InputButton.DPAD_LEFT, (inputMask and INPUT_LEFT) != 0)
-        input.set(InputButton.DPAD_RIGHT, (inputMask and INPUT_RIGHT) != 0)
-        input.set(InputButton.DPAD_UP, (inputMask and INPUT_UP) != 0)
-        input.set(InputButton.DPAD_DOWN, (inputMask and INPUT_DOWN) != 0)
-        input.set(InputButton.A, (inputMask and INPUT_A) != 0)
-        input.set(InputButton.B, (inputMask and INPUT_B) != 0)
-        input.set(InputButton.START, (inputMask and INPUT_START) != 0)
-        input.set(InputButton.C_UP, (inputMask and INPUT_C_UP) != 0)
-        input.set(InputButton.C_DOWN, (inputMask and INPUT_C_DOWN) != 0)
-        input.set(InputButton.C_LEFT, (inputMask and INPUT_C_LEFT) != 0)
-        input.set(InputButton.C_RIGHT, (inputMask and INPUT_C_RIGHT) != 0)
-        input.set(InputButton.L, (inputMask and INPUT_L) != 0)
-        input.set(InputButton.R, (inputMask and INPUT_R) != 0)
-        input.set(InputButton.Z, (inputMask and INPUT_Z) != 0)
+        // kengine_n64_input.h already packs the stable InputState button bits.
+        input.setMask(inputMask and INPUT_BUTTONS)
         input.setLeftStick(
             normalizeN64StickAxis(signedByte(inputMask ushr INPUT_STICK_X_SHIFT)),
             normalizeN64StickAxis(signedByte(inputMask ushr INPUT_STICK_Y_SHIFT))

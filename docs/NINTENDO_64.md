@@ -84,9 +84,18 @@ kengineN64 {
 `updateHz` accepts 1–60, or 0 for the default cadence. The host waits until the
 next tick before polling the controller. If rendering falls behind, it runs up to
 four update/audio pairs with the same input sample and draws once. Longer stalls
-skip the remaining overdue ticks. Detect button edges in `update` using the
-previous mask. The overlay reports presented frames per second, so a 30 FPS
+skip the remaining overdue ticks. Update an [`InputEdges`](ARCHITECTURE.md#portable-frame-contract)
+tracker once per simulation tick so a fresh press fires only once.
+The overlay reports presented frames per second, so a 30 FPS
 scene can still advance the simulation at 60 Hz.
+
+The [controller packer](../kengine-n64/src/main/c/kengine_n64_input.h) puts
+held and newly pressed buttons in the low 14 bits using `InputState`'s
+layout. A raw stick axis beyond ±20 also sets its digital direction.
+When either axis crosses that threshold the host keeps both signed bytes,
+including the smaller component of a shallow aim. Kotlin normalizes each
+axis to ±1000 at ±85. A deeper flick can therefore cross a game's analog
+threshold after the digital direction is already held.
 
 With `showPerformanceOverlay` enabled, `CMD=210/446+0` means 210 render
 commands this draw, a peak of 446 and zero drops since boot. `A` uses the
@@ -524,7 +533,7 @@ in a suitable emulator.
 
 ### Check setup and game registration
 
-The host C tests cover argument packing, clock catch-up, PCM mixing,
+The host C tests cover argument packing, controller input, clock catch-up, PCM mixing,
 display-list recording and room loading. They run without an emulator.
 
 ```sh
