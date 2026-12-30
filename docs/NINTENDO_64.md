@@ -46,7 +46,7 @@ The ROM lands in the game's `build/n64/` directory.
 | [north-gate-n64](../games/north-gate-n64/) | Original third-person platformer with two streamed rooms, layered collision and a replay ROM |
 | [snake-n64](../games/snake-n64/) | Software-projected wireframe game through the 2D command buffer |
 | [n64-demo](../games/n64-demo/README.md) | OBJ/MTL model lab, software projection, asset preflight and sound |
-| [mario-n64](../games/mario-n64/build.gradle.kts) | Baked meshes, collision grid, pose selection and the libdragon GL renderer |
+| [mario-n64](../games/mario-n64/README.md) | Triangle-grid camera clearance, baked actors, patrols, summit fight and a replay ROM |
 
 A wrapper applies `kengine.n64-game` and sets `mainClass` to a no-argument
 `PortableGame` implementation. `gameSourceProject` adds another project's common
@@ -407,7 +407,13 @@ The black screen on mupen64plus does NOT indicate a broken ROM. Commercial N64 g
 
 `games/mario-n64/assets/models/mario-static` contains the first N64-ready static derivative of `Mario 64 Model.glb`, including its nine source textures and attribution/provenance note. Its glTF clamp/repeat modes are retained by the generated N64 mesh contract, preventing the face and cap edge textures from wrapping across their opposite sides.
 
-`games/mario-n64/assets/models/mario-animated-poses` contains seven N64-ready poses sampled from the same `Mario64Animated.glb` used by the desktop game: idle, two walk frames, two run frames, jump, and fall. `tools/bake_glb_pose.py` performs skeletal skinning offline using only the Python standard library; Assimp converts each result to the checked-in COLLADA inputs. At runtime these are ordinary display-list meshes, avoiding per-frame skinning cost on the N64. The reusable backend packs generated position/UV rows into signed 16-bit fixed-point data and compiles material batches through indexed `glDrawElements`, allowing libdragon's transformed-vertex cache to reuse shared vertices. The portable `DRAW_MESH_3D` command, texture address modes, indexed mesh contract, and N64 per-mesh resource cache are reusable; pose selection and source assets remain owned by the Mario game.
+The [N64 platformer](../games/mario-n64/README.md) now bakes 25 player
+poses and both enemy meshes directly from the desktop GLBs. Its Python 3
+[baker](../games/mario-n64/bake_actors.py) uses `tools/bake_glb_pose.py`
+for offline skinning. The Gradle generator shares indices and textures
+across poses. The original seven COLLADA poses remain as reference assets.
+The console advances walk and run by distance traveled and submits a
+single player mesh per visible frame.
 
 The larger local Mario animation source remains outside the repo at `~/code/mario64-assets/assets/models/Mario 64 Odyssey All Animations 2025.glb`.
 

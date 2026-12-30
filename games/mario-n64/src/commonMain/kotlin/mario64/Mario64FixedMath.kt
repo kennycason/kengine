@@ -34,3 +34,19 @@ internal fun rgba(red: Int, green: Int, blue: Int, alpha: Int = 255): Int {
         (clampInt(blue, 0, 255) shl 16) or
         (clampInt(alpha, 0, 255) shl 24)
 }
+
+internal fun yawForDirection(x: Int, z: Int): Int {
+    val absX = kotlin.math.abs(x)
+    val absZ = kotlin.math.abs(z)
+    val firstQuadrant = if (absZ >= absX) {
+        if (absZ == 0) 0 else absX * 128 / absZ
+    } else {
+        256 - absZ * 128 / absX
+    }
+    return when {
+        z >= 0 && x >= 0 -> firstQuadrant
+        z >= 0 -> wrapAngle(1024 - firstQuadrant)
+        x >= 0 -> 512 - firstQuadrant
+        else -> 512 + firstQuadrant
+    }
+}

@@ -66,23 +66,28 @@ class KinematicGroundBody3D(
 
         wallTriangle = StaticTriangleGrid3D.NO_TRIANGLE
         wallCollisionCount = 0
+        val previousX = x
+        val previousZ = z
         moveHorizontal(moveX, moveZ)
 
         if (!grounded) {
             verticalVelocity = maxOf(TERMINAL_FALL_VELOCITY, verticalVelocity - GRAVITY)
             val previousY = y
             val nextY = y + verticalVelocity
-            if (verticalVelocity <= 0) {
-                val ground = collision.groundHeightNear(x, z, previousY)
-                if (ground != StaticTriangleGrid3D.NO_GROUND && nextY <= ground) {
-                    y = ground
-                    verticalVelocity = 0
-                    grounded = true
-                    supportTriangle = collision.lastSupportTriangle
-                    return
-                }
+            val ground = collision.landingHeight(previousX, previousY, previousZ, x, nextY, z, BODY_RADIUS)
+            if (ground != StaticTriangleGrid3D.NO_GROUND) {
+                y = ground
+                verticalVelocity = 0
+                grounded = true
+                supportTriangle = collision.lastSupportTriangle
+                return
             }
-            y = nextY
+            if (verticalVelocity > 0) {
+                y = collision.limitAscent(x, y, z, nextY, WALL_UPPER_HEIGHT)
+                if (y < nextY) verticalVelocity = 0
+            } else {
+                y = nextY
+            }
 
             if (y < collision.minY - FALL_RESET_DISTANCE) {
                 reset()
@@ -104,11 +109,16 @@ class KinematicGroundBody3D(
             val targetAppliedZ = moveZ * substep / substepCount
             val nextX = x + targetAppliedX - appliedX
             val nextZ = z + targetAppliedZ - appliedZ
+            val sampleY = y + if (grounded) WALL_SAMPLE_HEIGHT else 1
             collision.resolveWalls(
                 x = nextX,
-                sampleY = y + WALL_SAMPLE_HEIGHT,
+                sampleY = sampleY,
                 z = nextZ,
-                radius = BODY_RADIUS
+                radius = BODY_RADIUS,
+                upperY = y + WALL_UPPER_HEIGHT,
+                fromX = x,
+                fromY = if (substep == 1) sampleY - minOf(0, verticalVelocity) else sampleY,
+                fromZ = z
             )
             val resolvedX = collision.lastResolvedX
             val resolvedZ = collision.lastResolvedZ
@@ -121,7 +131,9 @@ class KinematicGroundBody3D(
                 val ground = collision.groundHeightNear(
                     resolvedX,
                     resolvedZ,
-                    y + MAXIMUM_STEP_UP
+                    y + MAXIMUM_STEP_UP,
+                    probeDistance = BODY_RADIUS,
+                    minimumSupportY = y - GROUND_SNAP_DISTANCE
                 )
                 if (ground != StaticTriangleGrid3D.NO_GROUND && ground >= y - GROUND_SNAP_DISTANCE) {
                     x = resolvedX
@@ -150,13 +162,14 @@ class KinematicGroundBody3D(
 
     companion object {
         private const val MAXIMUM_STEP_UP = 64
-        private const val GROUND_SNAP_DISTANCE = 96
+        private const val GROUND_SNAP_DISTANCE = StaticTriangleGrid3D.GROUND_SNAP_DISTANCE
         private const val GRAVITY = 4
         private const val JUMP_VELOCITY = 48
         private const val TERMINAL_FALL_VELOCITY = -80
         private const val FALL_RESET_DISTANCE = 2048
         private const val BODY_RADIUS = 50
         private const val WALL_SAMPLE_HEIGHT = 60
+        private const val WALL_UPPER_HEIGHT = 145
         private const val MAXIMUM_HORIZONTAL_SUBSTEP = 12
         private const val MAXIMUM_HORIZONTAL_SUBSTEPS = 4
     }

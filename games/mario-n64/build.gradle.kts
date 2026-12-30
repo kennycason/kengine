@@ -1,3 +1,4 @@
+import groovy.json.JsonSlurper
 import java.io.File
 import javax.imageio.ImageIO
 import javax.xml.parsers.DocumentBuilderFactory
@@ -20,16 +21,15 @@ val battlefieldDaeFile = file("assets/models/bob-omb-battlefield/Area1.dae")
 val battlefieldTextureDir = file("assets/models/bob-omb-battlefield")
 val marioDaeFile = file("assets/models/mario-static/Mario64Static.dae")
 val marioTextureDir = file("assets/models/mario-static")
-val marioPoseTextureDir = file("assets/models/mario-animated-poses")
-val marioPoseDaeFiles = linkedMapOf(
-    "mario-idle" to file("assets/models/mario-animated-poses/mario-idle.dae"),
-    "mario-walk-a" to file("assets/models/mario-animated-poses/mario-walk-a.dae"),
-    "mario-walk-b" to file("assets/models/mario-animated-poses/mario-walk-b.dae"),
-    "mario-run-a" to file("assets/models/mario-animated-poses/mario-run-a.dae"),
-    "mario-run-b" to file("assets/models/mario-animated-poses/mario-run-b.dae"),
-    "mario-jump" to file("assets/models/mario-animated-poses/mario-jump.dae"),
-    "mario-fall" to file("assets/models/mario-animated-poses/mario-fall.dae")
-)
+val actorDirectory = layout.buildDirectory.dir("generated/actors")
+val bakeActors by tasks.registering(Exec::class) {
+    val models = file("../mario-3d/assets/models")
+    inputs.files("bake_actors.py", "../../tools/bake_glb_pose.py",
+        models.resolve("Mario64Animated.glb"), models.resolve("Super Mario 64 Bowser.glb"),
+        models.resolve("Animated Goomba Super Mario Bros.glb"))
+    outputs.dir(actorDirectory)
+    commandLine("python3", "-B", "bake_actors.py", models, actorDirectory.get().asFile)
+}
 val marioTextureWrapModes = mapOf(
     "Mario64Static_texture_0001.png" to BakedTextureWrapModes.clampBoth(),
     "Mario64Static_texture_0002.png" to BakedTextureWrapModes.clampS(),
@@ -39,14 +39,14 @@ val marioTextureWrapModes = mapOf(
 
 val generateMario64ModelAssets by tasks.registering {
     group = "n64"
-    description = "Bakes Bob-Omb Battlefield and Mario COLLADA assets for the N64 renderer."
+    description = "Bakes the COLLADA battlefield and GLB actors for the N64 renderer."
 
     inputs.file(battlefieldDaeFile)
     inputs.dir(battlefieldTextureDir)
     inputs.file(marioDaeFile)
     inputs.dir(marioTextureDir)
-    inputs.files(marioPoseDaeFiles.values)
-    inputs.dir(marioPoseTextureDir)
+    dependsOn(bakeActors)
+    inputs.dir(actorDirectory)
     val kotlinOutputFile = layout.projectDirectory.file("src/commonMain/kotlin/mario64/Mario64ModelAssets.kt")
     val collisionKotlinOutputFile = layout.projectDirectory.file("src/commonMain/kotlin/mario64/Mario64CollisionAssets.kt")
     val cOutputFile = layout.projectDirectory.file("src/main/c/kengine_n64_world_mesh.h")
@@ -64,37 +64,31 @@ val generateMario64ModelAssets by tasks.registering {
             mergeEquivalentMaterials = true,
             textureWrapModes = marioTextureWrapModes
         )
-        val marioPoses = marioPoseDaeFiles.map { (assetName, daeFile) ->
-            assetName to parseDaeWorld(
-                daeFile,
-                marioPoseTextureDir,
-                targetSize = 180.0,
-                placeOnGround = true,
-                mergeEquivalentMaterials = true
-            )
-        }
-        val mario = marioPoses.first().second
+        val actors = listOf("mario", "goomba", "bowser").flatMap { readActor(actorDirectory.get().asFile, it) }
+        val mario = actors.first { it.name == "mario-idle" }.model
+        val poseCount = actors.count { it.name.startsWith("mario-") }
 
         val kotlinOut = kotlinOutputFile.asFile
         kotlinOut.parentFile.mkdirs()
         writeTextIfChanged(
             kotlinOut,
-            renderMario64ModelAssets(battlefield, mario, marioPoses.size, staticMario)
+            renderMario64ModelAssets(battlefield, mario, poseCount, staticMario, actors)
         )
 
         val collisionKotlinOut = collisionKotlinOutputFile.asFile
         collisionKotlinOut.parentFile.mkdirs()
-        writeTextIfChanged(collisionKotlinOut, renderMario64CollisionAssets(battlefield.collision))
+        val collision = requireNotNull(battlefield.collision)
+        writeTextIfChanged(collisionKotlinOut, renderMario64CollisionAssets(collision))
 
         val cOut = cOutputFile.asFile
         cOut.parentFile.mkdirs()
-        writeTextIfChanged(cOut, renderMario64MeshC(battlefield, marioPoses))
+        writeTextIfChanged(cOut, renderMario64MeshC(battlefield, actors))
 
         println(
             "Mario64 world: ${battlefield.vertexCount} render vertices, ${battlefield.triangleCount} render triangles, " +
-                "${battlefield.collision.vertexCount} collision vertices, ${battlefield.collision.triangleCount} collision triangles, " +
+                "${collision.vertexCount} collision vertices, ${collision.triangleCount} collision triangles, " +
                 "${battlefield.colors.size} materials; Mario: ${mario.vertexCount} vertices, " +
-                "${mario.triangleCount} triangles, ${mario.colors.size} materials, ${marioPoses.size} baked poses"
+                "${mario.triangleCount} triangles, ${mario.colors.size} materials, ${poseCount} baked poses"
         )
     }
 }
@@ -135,10 +129,11 @@ kotlin {
     }
 }
 
+val replay = providers.gradleProperty("mario.replay").orNull == "true"
 kengineN64 {
-    artifactBaseName.set("mario-n64")
+    artifactBaseName.set(if (replay) "mario-replay" else "mario-n64")
     displayName.set("Mario 64 World")
-    mainClass.set("mario64.Mario64Game")
+    mainClass.set(if (replay) "mario64.BattlefieldReplay" else "mario64.Mario64Game")
 }
 
 tasks.matching { task ->
@@ -149,7 +144,7 @@ tasks.matching { task ->
 
 gradle.projectsEvaluated {
     rootProject.findProject(":kengine-n64")?.tasks?.matching { task ->
-        task.name == "compileMarioN64KotlinStatic"
+        task.name == "compileMarioN64KotlinStatic" || task.name == "compileMarioReplayKotlinStatic"
     }?.configureEach {
         dependsOn(generateMario64ModelAssets)
     }
@@ -163,12 +158,12 @@ data class BakedMario64World(
     val vertices: List<Int>,
     val triangles: List<Int>,
     val colors: List<Int>,
-    val materialModes: List<Int>,
+    val materialModes: List<Int> = emptyList(),
     val vertexCount: Int,
     val triangleCount: Int,
     val hasUVs: Boolean,
     val textures: List<BakedMario64Texture>,
-    val collision: BakedCollisionWorld
+    val collision: BakedCollisionWorld? = null
 )
 
 data class BakedCollisionWorld(
@@ -504,63 +499,7 @@ fun parseDaeWorld(
             if (texFile.exists()) {
                 val img = ImageIO.read(texFile)
                 if (img != null) {
-                    var hasZeroAlpha = false
-                    var hasPartialAlpha = false
-                    for (py in 0 until img.height) {
-                        for (px in 0 until img.width) {
-                            val alpha = (img.getRGB(px, py) ushr 24) and 0xFF
-                            if (alpha == 0) hasZeroAlpha = true
-                            else if (alpha < 255) hasPartialAlpha = true
-                        }
-                    }
-                    val materialMode = when {
-                        hasPartialAlpha -> BakedMaterialMode.TRANSLUCENT_DECAL
-                        hasZeroAlpha -> BakedMaterialMode.MASKED
-                        else -> BakedMaterialMode.OPAQUE
-                    }
-                    val textureFormat = if (materialMode == BakedMaterialMode.TRANSLUCENT_DECAL) {
-                        BakedTextureFormat.IA16
-                    } else {
-                        BakedTextureFormat.RGBA16
-                    }
-                    // RGBA16 and IA16 both use two bytes per texel. Keep each
-                    // baked texture at or below 32x32 so one upload always fits
-                    // comfortably inside the N64's 4 KiB TMEM.
-                    val bakedWidth = minOf(img.width, 32)
-                    val bakedHeight = minOf(img.height, 32)
-                    val texels = ShortArray(bakedWidth * bakedHeight)
-                    for (py in 0 until bakedHeight) {
-                        for (px in 0 until bakedWidth) {
-                            val sourceX = px * img.width / bakedWidth
-                            val sourceY = py * img.height / bakedHeight
-                            val pixel = img.getRGB(sourceX, sourceY)
-                            val red = (pixel ushr 16) and 0xFF
-                            val green = (pixel ushr 8) and 0xFF
-                            val blue = pixel and 0xFF
-                            val alpha = (pixel ushr 24) and 0xFF
-                            val texel = if (textureFormat == BakedTextureFormat.IA16) {
-                                val intensity = (red * 77 + green * 150 + blue * 29 + 128) shr 8
-                                (intensity shl 8) or alpha
-                            } else {
-                                ((red shr 3) shl 11) or
-                                    ((green shr 3) shl 6) or
-                                    ((blue shr 3) shl 1) or
-                                    if (alpha > 127) 1 else 0
-                            }
-                            texels[py * bakedWidth + px] = texel.toShort()
-                        }
-                    }
-                    textures += BakedMario64Texture(
-                        matIdx,
-                        texFilename,
-                        bakedWidth,
-                        bakedHeight,
-                        textureFormat,
-                        materialMode,
-                        textureWrapModes[texFilename]?.s ?: BakedTextureWrap.REPEAT,
-                        textureWrapModes[texFilename]?.t ?: BakedTextureWrap.REPEAT,
-                        texels
-                    )
+                    textures += bakeTexture(img, matIdx, texFilename, textureWrapModes[texFilename])
                 }
             }
         }
@@ -895,7 +834,8 @@ fun renderMario64ModelAssets(
     battlefield: BakedMario64World,
     mario: BakedMario64World,
     marioPoseCount: Int,
-    staticMario: BakedMario64World
+    staticMario: BakedMario64World,
+    actors: List<ActorPose>
 ): String {
     return buildString {
         appendLine("package mario64")
@@ -920,6 +860,14 @@ fun renderMario64ModelAssets(
         appendLine("    const val MARIO_MATERIAL_COUNT = ${mario.colors.size}")
         appendLine("    const val MARIO_TEXTURE_COUNT = ${mario.textures.size}")
         appendLine("    const val MARIO_POSE_COUNT = $marioPoseCount")
+        for (clip in listOf("walk", "run")) {
+            val count = actors.count { it.name.startsWith("mario-$clip-") }
+            val ids = (0 until count).map { i ->
+                val pose = actors.single { it.name == "mario-$clip-$i" }
+                stableAssetId("mesh:${pose.name}")
+            }
+            appendLine("    val ${clip.uppercase()} = intArrayOf(${ids.joinToString()})")
+        }
         appendLine("    const val MARIO_STATIC_CLAMPED_TEXTURE_COUNT = ${staticMario.textures.count { it.wrapS == BakedTextureWrap.CLAMP_TO_EDGE || it.wrapT == BakedTextureWrap.CLAMP_TO_EDGE }}")
         appendLine("}")
     }
@@ -986,65 +934,121 @@ fun StringBuilder.appendChunkedIntArrayBuilder(
     }
 }
 
-fun renderMario64MeshC(
-    battlefield: BakedMario64World,
-    marioPoses: List<Pair<String, BakedMario64World>>
-): String {
-    require(battlefield.colors.size <= 32) { "Battlefield exceeds the renderer's 32-material limit" }
-    require(marioPoses.isNotEmpty()) { "Mario must have at least one baked pose" }
-    require(marioPoses.map { it.first }.distinct().size == marioPoses.size) { "Mario pose names must be unique" }
-    val marioMaterialSource = marioPoses.first()
-    marioPoses.forEach { (name, mario) ->
-        require(mario.colors.size <= 32) { "$name exceeds the renderer's 32-material limit" }
-        require(haveEquivalentMaterials(marioMaterialSource.second, mario)) {
-            "$name must share the ${marioMaterialSource.first} material and texture layout"
+fun bakeTexture(
+    img: java.awt.image.BufferedImage, matIdx: Int, texFilename: String, wrap: BakedTextureWrapModes? = null
+): BakedMario64Texture {
+    var hasZeroAlpha = false
+    var hasPartialAlpha = false
+    for (py in 0 until img.height) {
+        for (px in 0 until img.width) {
+            val alpha = (img.getRGB(px, py) ushr 24) and 0xFF
+            if (alpha == 0) hasZeroAlpha = true
+            else if (alpha < 255) hasPartialAlpha = true
         }
     }
-    val battlefieldMeshId = stableAssetId("mesh:battlefield")
+    val materialMode = when {
+        hasPartialAlpha -> BakedMaterialMode.TRANSLUCENT_DECAL
+        hasZeroAlpha -> BakedMaterialMode.MASKED
+        else -> BakedMaterialMode.OPAQUE
+    }
+    val textureFormat = if (materialMode == BakedMaterialMode.TRANSLUCENT_DECAL) {
+        BakedTextureFormat.IA16
+    } else {
+        BakedTextureFormat.RGBA16
+    }
+    // RGBA16 and IA16 both use two bytes per texel. Keep each
+    // baked texture at or below 32x32 so one upload always fits
+    // comfortably inside the N64's 4 KiB TMEM.
+    val bakedWidth = minOf(img.width, 32)
+    val bakedHeight = minOf(img.height, 32)
+    val texels = ShortArray(bakedWidth * bakedHeight)
+    for (py in 0 until bakedHeight) {
+        for (px in 0 until bakedWidth) {
+            val sourceX = px * img.width / bakedWidth
+            val sourceY = py * img.height / bakedHeight
+            val pixel = img.getRGB(sourceX, sourceY)
+            val red = (pixel ushr 16) and 0xFF
+            val green = (pixel ushr 8) and 0xFF
+            val blue = pixel and 0xFF
+            val alpha = (pixel ushr 24) and 0xFF
+            val texel = if (textureFormat == BakedTextureFormat.IA16) {
+                val intensity = (red * 77 + green * 150 + blue * 29 + 128) shr 8
+                (intensity shl 8) or alpha
+            } else {
+                ((red shr 3) shl 11) or
+                    ((green shr 3) shl 6) or
+                    ((blue shr 3) shl 1) or
+                    if (alpha > 127) 1 else 0
+            }
+            texels[py * bakedWidth + px] = texel.toShort()
+        }
+    }
+    return BakedMario64Texture(
+        matIdx,
+        texFilename,
+        bakedWidth,
+        bakedHeight,
+        textureFormat,
+        materialMode,
+        wrap?.s ?: BakedTextureWrap.REPEAT,
+        wrap?.t ?: BakedTextureWrap.REPEAT,
+        texels
+    )
+}
+
+data class ActorPose(val name: String, val shared: String, val model: BakedMario64World)
+
+fun readActor(dir: File, actor: String): List<ActorPose> {
+    val json = JsonSlurper().parse(dir.resolve("$actor.json")) as Map<*, *>
+    fun rows(data: Any?) = (data as List<*>).map { row -> (row as List<*>).map { it as Int } }
+    val colors = rows(json["colors"]).map { rgba(it[0], it[1], it[2]) }
+    val textures = (json["textures"] as List<*>).mapIndexed { i, file ->
+        bakeTexture(ImageIO.read(dir.resolve(file as String)), i, file)
+    }
+    require(textures.isEmpty() || textures.size == colors.size)
+    val faces = rows(json["triangles"])
+    val triangles = faces.flatten()
+    val shared = if (actor == "mario") "mario-idle" else actor
+    val poses = json["poses"] as Map<*, *>
+    require(shared in poses)
+    return poses.map { (name, data) ->
+        val vertices = rows(data)
+        require(vertices.all { it.size == if (textures.isEmpty()) 3 else 5 })
+        require(faces.all { it.size == 4 && it[3] in colors.indices && it.take(3).all { v -> v in vertices.indices } })
+        ActorPose(name as String, shared, BakedMario64World(
+            vertices = vertices.flatten(), triangles = triangles, colors = colors,
+            vertexCount = vertices.size, triangleCount = faces.size, hasUVs = textures.isNotEmpty(),
+            textures = textures
+        ))
+    }
+}
+
+fun renderMario64MeshC(battlefield: BakedMario64World, actors: List<ActorPose>): String {
+    val meshes = listOf(ActorPose("battlefield", "battlefield", battlefield)) + actors
+    require(meshes.size <= 64 && meshes.all { it.model.colors.size <= 32 })
+    require(meshes.map { stableAssetId("mesh:${it.name}") }.distinct().size == meshes.size)
     return buildString {
         appendLine("// Generated by :games:mario-n64:generateMario64ModelAssets")
-        appendLine("// Sources: Bob-Omb Battlefield (Area1.dae), baked Mario64Animated poses")
-        appendLine("#ifndef KENGINE_N64_WORLD_MESH_H")
-        appendLine("#define KENGINE_N64_WORLD_MESH_H")
-        appendLine()
+        appendLine("// Sources: Bob-Omb Battlefield (Area1.dae), mario-3d GLB actors")
+        appendLine("#pragma once")
         appendLine("#include \"kengine_n64_world_mesh_types.h\"")
-        appendLine()
-        appendWorldMeshC("battlefield", "BATTLEFIELD", battlefieldMeshId, battlefield)
-        marioPoses.forEachIndexed { index, (assetName, mario) ->
-            val symbol = assetName.replace('-', '_')
-            val macro = assetName.replace('-', '_').uppercase()
-            appendWorldMeshC(
-                symbol,
-                macro,
-                stableAssetId("mesh:$assetName"),
-                mario,
-                sharedMaterialSymbol = if (index == 0) null else marioMaterialSource.first.replace('-', '_')
-            )
+        appendLine("#define KENGINE_N64_RESIDENT_MESH_COUNT ${meshes.size}")
+        for ((name, shared, model) in meshes) {
+            val symbol = name.replace('-', '_')
+            appendWorldMeshC(symbol, symbol.uppercase(), stableAssetId("mesh:$name"), model, shared != name)
         }
-
         appendLine("static const KengineWorldMesh kengine_world_meshes[] = {")
-        appendWorldMeshCInitializer("battlefield", "BATTLEFIELD", battlefieldMeshId)
-        marioPoses.forEachIndexed { index, (assetName, _) ->
-            val symbol = assetName.replace('-', '_')
-            val macro = assetName.replace('-', '_').uppercase()
-            appendWorldMeshCInitializer(
-                symbol,
-                macro,
-                stableAssetId("mesh:$assetName"),
-                materialSymbol = if (index == 0) symbol else marioMaterialSource.first.replace('-', '_')
-            )
+        for ((name, shared) in meshes) {
+            val symbol = name.replace('-', '_')
+            appendWorldMeshCInitializer(symbol, symbol.uppercase(), stableAssetId("mesh:$name"), shared.replace('-', '_'))
         }
         appendLine("};")
-        appendLine("#define KENGINE_WORLD_MESH_COUNT ${marioPoses.size + 1}")
-        appendLine()
         appendLine("static const KengineWorldMesh* kengine_find_world_mesh(int mesh_id) {")
-        appendLine("    for (int i = 0; i < KENGINE_WORLD_MESH_COUNT; i++) {")
+        appendLine("    for (int i = 0; i < KENGINE_N64_RESIDENT_MESH_COUNT; i++) {")
         appendLine("        if (kengine_world_meshes[i].mesh_id == mesh_id) return &kengine_world_meshes[i];")
         appendLine("    }")
         appendLine("    return 0;")
         appendLine("}")
-        appendLine()
-        appendLine("#endif")
     }
 }
 
@@ -1053,7 +1057,7 @@ fun StringBuilder.appendWorldMeshC(
     macro: String,
     meshId: Int,
     model: BakedMario64World,
-    sharedMaterialSymbol: String? = null
+    shared: Boolean
 ) {
     require(model.vertexCount <= 0xFFFF) {
         "$symbol has too many vertices for the N64 indexed mesh contract"
@@ -1062,18 +1066,14 @@ fun StringBuilder.appendWorldMeshC(
     appendLine("#define KENGINE_WORLD_MESH_${macro}_VERTEX_COUNT ${model.vertexCount}")
     appendLine("#define KENGINE_WORLD_MESH_${macro}_TRIANGLE_COUNT ${model.triangleCount}")
     appendLine("#define KENGINE_WORLD_MESH_${macro}_COLOR_COUNT ${model.colors.size}")
-    appendLine("#define KENGINE_WORLD_MESH_${macro}_VERTEX_STRIDE 5")
+    appendLine("#define KENGINE_WORLD_MESH_${macro}_VERTEX_STRIDE ${if (model.hasUVs) 5 else 3}")
     appendLine("#define KENGINE_WORLD_MESH_${macro}_TEXTURE_COUNT ${model.textures.size}")
     appendLine()
     appendCInt16Array("kengine_world_mesh_${symbol}_vertices", model.vertices)
     appendLine()
+    if (shared) return
     appendCIntArray("kengine_world_mesh_${symbol}_triangles", model.triangles)
     appendLine()
-    if (sharedMaterialSymbol != null) {
-        appendLine("// Material colors and textures are shared with $sharedMaterialSymbol.")
-        appendLine()
-        return
-    }
     appendCIntArray("kengine_world_mesh_${symbol}_colors", model.colors)
     appendLine()
 
@@ -1101,7 +1101,7 @@ fun StringBuilder.appendWorldMeshC(
         }
         appendLine("};")
     } else {
-        appendLine("static const KengineWorldTexture* kengine_world_mesh_${symbol}_textures = 0;")
+        appendLine("#define kengine_world_mesh_${symbol}_textures 0")
     }
     appendLine()
 }
@@ -1120,28 +1120,10 @@ fun StringBuilder.appendWorldMeshCInitializer(
     appendLine("        KENGINE_WORLD_MESH_${macro}_VERTEX_STRIDE,")
     appendLine("        KENGINE_WORLD_MESH_${macro}_TEXTURE_COUNT,")
     appendLine("        kengine_world_mesh_${symbol}_vertices,")
-    appendLine("        kengine_world_mesh_${symbol}_triangles,")
+    appendLine("        kengine_world_mesh_${materialSymbol}_triangles,")
     appendLine("        kengine_world_mesh_${materialSymbol}_colors,")
     appendLine("        kengine_world_mesh_${materialSymbol}_textures")
     appendLine("    },")
-}
-
-fun haveEquivalentMaterials(left: BakedMario64World, right: BakedMario64World): Boolean {
-    if (left.colors != right.colors || left.materialModes != right.materialModes) return false
-    if (left.textures.size != right.textures.size) return false
-    return left.textures.indices.all { index ->
-        val a = left.textures[index]
-        val b = right.textures[index]
-        a.materialIndex == b.materialIndex &&
-            a.filename == b.filename &&
-            a.width == b.width &&
-            a.height == b.height &&
-            a.format == b.format &&
-            a.materialMode == b.materialMode &&
-            a.wrapS == b.wrapS &&
-            a.wrapT == b.wrapT &&
-            a.texelData.contentEquals(b.texelData)
-    }
 }
 
 fun StringBuilder.appendCIntArray(name: String, values: List<Int>) {

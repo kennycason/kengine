@@ -18,11 +18,13 @@ class Mario64GameTest {
         assertTrue(Mario64ModelAssets.BATTLEFIELD_TRIANGLE_COUNT > 0, "world should have triangles")
         assertTrue(Mario64ModelAssets.BATTLEFIELD_MATERIAL_COUNT > 0, "world should have material colors")
         assertTrue(Mario64ModelAssets.BATTLEFIELD_TEXTURE_COUNT > 0, "world should have textures")
-        assertEquals(666, Mario64ModelAssets.MARIO_VERTEX_COUNT, "animated Mario vertices should be compacted")
-        assertEquals(989, Mario64ModelAssets.MARIO_TRIANGLE_COUNT)
+        assertEquals(649, Mario64ModelAssets.MARIO_VERTEX_COUNT, "animated Mario vertices should be compacted")
+        assertEquals(948, Mario64ModelAssets.MARIO_TRIANGLE_COUNT)
         assertEquals(5, Mario64ModelAssets.MARIO_MATERIAL_COUNT)
         assertEquals(5, Mario64ModelAssets.MARIO_TEXTURE_COUNT, "equivalent texture materials should merge")
-        assertEquals(7, Mario64ModelAssets.MARIO_POSE_COUNT)
+        assertEquals(25, Mario64ModelAssets.MARIO_POSE_COUNT)
+        assertEquals(12, Mario64ModelAssets.RUN.distinct().size)
+        assertEquals(8, Mario64ModelAssets.WALK.distinct().size)
         assertEquals(4, Mario64ModelAssets.MARIO_STATIC_CLAMPED_TEXTURE_COUNT)
     }
 
@@ -137,6 +139,122 @@ class Mario64GameTest {
         assertTrue(body.x >= 50, "body radius should remain outside the x=0 wall")
         assertEquals(-20, body.z, "movement tangent to the wall should be preserved")
         assertTrue(body.wallCollisionCount > 0)
+    }
+
+    @Test
+    fun pointedPostBlocksItsTipAndLetsThePlayerBackAway() {
+        val grid = Mario64CollisionAssets.battlefield
+        val tip = KinematicGroundBody3D(grid, -960, 512)
+        repeat(12) { tip.step(-22, 0, false) }
+        assertEquals(-1088 + 50, tip.x)
+        assertEquals(512, tip.z)
+
+        val side = KinematicGroundBody3D(grid, -940, 780)
+        repeat(16) {
+            side.step(-22, -22, false)
+            // Diamond with half-width 64, plus a radius of 50 along its diagonal.
+            assertTrue(abs(side.x + 1152) + abs(side.z - 512) >= 134)
+            assertTrue(side.grounded)
+        }
+        val x = side.x
+        val z = side.z
+        side.step(22, 22, false)
+        assertEquals(x + 22, side.x)
+        assertEquals(z + 22, side.z)
+    }
+
+    @Test
+    fun holdingAgainstTheTanAndRedWallJoinStaysStill() {
+        val body = KinematicGroundBody3D(Mario64CollisionAssets.battlefield, -840, 760)
+        repeat(4) { body.step(2, 2, false) }
+        val x = body.x
+        val z = body.z
+        repeat(20) {
+            body.step(2, 2, false)
+            assertTrue(body.wallCollisionCount > 0)
+            assertEquals(x, body.x)
+            assertEquals(z, body.z)
+            assertEquals(0, body.y)
+        }
+    }
+
+    @Test
+    fun runningAcrossTheWallJoinSlidesWithoutLosingTheFloor() {
+        val body = KinematicGroundBody3D(Mario64CollisionAssets.battlefield, -740, 540)
+        repeat(21) {
+            body.step(-2, 22, false)
+            assertTrue(body.grounded)
+            assertEquals(0, body.y)
+        }
+        assertTrue(body.x < -880 && body.z > 800)
+    }
+
+    @Test
+    fun descendingPastALedgeKeepsTheApproachSideOfTheWall() {
+        val body = KinematicGroundBody3D(Mario64CollisionAssets.battlefield, -2953, 1669)
+        repeat(50) { tick -> body.step(-14, -9, tick == 25) }
+        assertTrue(body.grounded)
+        assertEquals(384, body.y)
+        assertTrue(body.x >= -3584 + 50)
+    }
+
+    @Test
+    fun jumpCanLandOnAnUphillSlopeButNotAnOverheadDeck() {
+        val body = KinematicGroundBody3D(Mario64CollisionAssets.battlefield, -1380, 360)
+        repeat(37) { tick -> body.step(22, 4, tick == 15) }
+        assertEquals(44, body.y)
+        assertTrue(body.verticalVelocity < 0)
+        body.step(22, 4, false)
+        assertTrue(body.grounded)
+        assertEquals(49, body.y)
+        assertEquals(
+            StaticTriangleGrid3D.NO_GROUND,
+            createFloorAndWallGrid().landingHeight(100, -1, 0, 120, -12, 0, 50)
+        )
+    }
+
+    @Test
+    fun crossingFromASteepSlopeOntoAShallowerOneStillLands() {
+        val body = KinematicGroundBody3D(Mario64CollisionAssets.battlefield, -2146, 3124)
+        repeat(25) { tick -> body.step(2, 22, tick == 5) }
+        assertEquals(120, body.y)
+        assertTrue(body.verticalVelocity < 0)
+        body.step(2, 22, false)
+        assertTrue(body.grounded)
+        assertEquals(140, body.y)
+    }
+
+    @Test
+    fun aLowerFloorDoesNotMaskTheRimAndARoofIsNotSupport() {
+        val grid = Mario64CollisionAssets.battlefield
+        assertEquals(-192, grid.groundHeightAt(-2880, 2753))
+        assertEquals(64, grid.groundHeightNear(-2880, 2753, 128, probeDistance = 50, minimumSupportY = 24))
+        assertEquals(704, grid.groundHeightAt(701, 27))
+        assertEquals(384, grid.groundHeightNear(701, 27))
+    }
+
+    @Test
+    fun tunnelRoofStopsTheJumpAndReturnsThePlayerToTheSameFloor() {
+        val body = KinematicGroundBody3D(Mario64CollisionAssets.battlefield, 241, -2901)
+        repeat(20) { body.step(9, 9, false) }
+        assertEquals(1342, body.y)
+        body.step(9, 9, true)
+        assertEquals(1520 - 145, body.y)
+        assertEquals(0, body.verticalVelocity)
+        repeat(10) { body.step(9, 9, false) }
+        assertTrue(body.grounded)
+        assertEquals(1342, body.y)
+    }
+
+    @Test
+    fun fallingOntoASteepWallSlidesDownToTheLowerSlope() {
+        val body = KinematicGroundBody3D(Mario64CollisionAssets.battlefield, 2051, 500)
+        repeat(60) {
+            body.step(-17, -13, false)
+            assertTrue(body.y > 0)
+        }
+        assertTrue(body.grounded)
+        assertEquals(Mario64CollisionAssets.battlefield.groundHeightAt(body.x, body.z), body.y)
     }
 
     @Test
@@ -334,24 +452,183 @@ class Mario64GameTest {
     }
 
     @Test
-    fun movementAndAirStateSelectBakedMarioPoses() {
-        val walkGame = Mario64Game()
-        val walkInput = InputState()
-        walkInput.set(InputButton.DPAD_UP)
-        walkGame.update(walkInput)
-        assertEquals(Mario64Game.MARIO_WALK_A_MESH_ID, drawMarioMeshId(walkGame))
-        repeat(4) { walkGame.update(walkInput) }
-        assertEquals(Mario64Game.MARIO_WALK_B_MESH_ID, drawMarioMeshId(walkGame))
+    fun strideUsesTheWholeClipAndDrawingDoesNotAdvanceIt() {
+        for (running in listOf(false, true)) {
+            val game = Mario64Game()
+            val input = InputState()
+            input.set(InputButton.DPAD_UP)
+            input.set(InputButton.B, running)
+            val clip = if (running) Mario64ModelAssets.RUN else Mario64ModelAssets.WALK
+            val seen = mutableListOf<Int>()
+            repeat(21) {
+                game.update(input)
+                val pose = drawMarioMeshId(game)
+                assertEquals(pose, drawMarioMeshId(game))
+                if (pose != seen.lastOrNull()) seen.add(pose)
+            }
+            assertEquals(clip.toList(), seen.take(clip.size))
+            assertEquals(clip.first(), seen[clip.size])
+        }
+    }
 
-        val runGame = Mario64Game()
-        val runInput = InputState()
-        runInput.set(InputButton.DPAD_UP)
-        runInput.set(InputButton.B)
-        runGame.update(runInput)
-        assertEquals(Mario64Game.MARIO_RUN_A_MESH_ID, drawMarioMeshId(runGame))
-        repeat(2) { runGame.update(runInput) }
-        assertEquals(Mario64Game.MARIO_RUN_B_MESH_ID, drawMarioMeshId(runGame))
+    @Test
+    fun segmentClipsBothWallFacesAndTheFloorButClearsTheTop() {
+        val grid = createFloorAndWallGrid()
+        for (sign in listOf(1, -1)) {
+            assertEquals(256, grid.clearFraction(sign * 80, 100, 0, -sign * 240, 0, 0, 20))
+            assertEquals(1024, grid.clearFraction(sign * 80, 250, 0, -sign * 240, 0, 0, 20))
+        }
+        assertEquals(512, grid.clearFraction(120, 120, 0, 0, -200, 0, 20))
+        assertEquals(1024, grid.clearFraction(120, 120, 0, 0, 200, 0, 20))
+    }
 
+    @Test
+    fun orbitKeepsTheEyeInFrontOfAWallOrAboveItAndEasesOut() {
+        val grid = createFloorAndWallGrid()
+        val camera = OrbitCamera()
+        camera.follow(grid, 215, 0, 0)
+        assertTrue(camera.x >= 28)
+        assertTrue(camera.distance in 230..400)
+        val close = camera.distance
+        camera.orbit(-14, 0)
+        camera.follow(grid, 215, 0, 0)
+        assertEquals(close + 20, camera.distance)
+        camera.reset()
+        repeat(58) {
+            camera.orbit(1, 0)
+            camera.follow(grid, 50, 0, 0)
+            assertTrue(camera.distance >= 220)
+            assertTrue(camera.x >= 28 || camera.y > 220 || abs(camera.z) > 280)
+        }
+    }
+
+    @Test
+    fun crouchJumpLocksMomentumAndRequiresANewZPressToPound() {
+        val game = Mario64Game()
+        val input = InputState()
+        input.set(InputButton.Z)
+        game.update(input)
+        assertEquals(Mario64Game.MARIO_CROUCH_MESH_ID, drawMarioMeshId(game))
+        input.set(InputButton.A)
+        input.set(InputButton.DPAD_UP)
+        game.update(input)
+        val x = game.bodyX
+        assertTrue(x > -2980)
+        input.set(InputButton.DPAD_UP, false)
+        repeat(4) { game.update(input) }
+        assertEquals(AirMove.LONG_JUMP, game.airMove)
+        assertTrue(game.bodyX > x + 90)
+        input.reset()
+        game.update(input)
+        input.set(InputButton.Z)
+        val before = game.bodyX
+        game.update(input)
+        assertEquals(Mario64Game.MARIO_POUND_MESH_ID, drawMarioMeshId(game))
+        assertEquals(before, game.bodyX)
+        assertEquals(-80, game.verticalVelocity)
+        repeat(8) { game.update(input) }
+        assertTrue(game.isGrounded)
+        assertEquals(AirMove.NORMAL, game.airMove)
+    }
+
+    @Test
+    fun stationaryBackflipSpinsAndResets() {
+        val game = Mario64Game()
+        val input = InputState()
+        input.set(InputButton.Z)
+        input.set(InputButton.A)
+        repeat(14) { game.update(input) }
+        assertTrue(game.bodyX < -3000 && game.bodyZ < -3000)
+        assertTrue(game.bodyY > 485 + 300)
+        assertEquals(AirMove.BACKFLIP, game.airMove)
+        val frame = RenderContext(32)
+        frame.beginFrame(320, 240)
+        game.draw(frame)
+        assertEquals(512, commandFieldForType(frame, RenderCommandType.DRAW_MESH_3D, RenderCommandBuffer.FIELD_PARAM))
+        input.set(InputButton.START)
+        game.update(input)
+        assertEquals(AirMove.NORMAL, game.airMove)
+        assertEquals(Mario64Game.MARIO_IDLE_MESH_ID, drawMarioMeshId(game))
+    }
+
+    @Test
+    fun summitGuardHasHitRecoveryAndPoundsCountTwice() {
+        val grid = Mario64CollisionAssets.battlefield
+        val guard = BattlefieldEnemy(1450, -2350, true)
+        guard.reset(grid)
+        assertEquals(2147, guard.y)
+        val top = guard.y + guard.height
+        assertTrue(guard.contact(grid, guard.x, top - 20, guard.z, top + 12))
+        guard.stomp(false)
+        assertEquals(2, guard.health)
+        assertTrue(!guard.contact(grid, guard.x, top, guard.z, top))
+        repeat(18) { guard.step(grid, 1550, -2350) }
+        assertTrue(guard.x > 1450)
+        guard.stomp(true)
+        assertTrue(!guard.near(guard.x, guard.y, guard.z))
+        guard.reset(grid)
+        assertEquals(3, guard.health)
+    }
+
+    @Test
+    fun hillsideTrianglesDoNotCatchTheCameraBeyondTheirCorners() {
+        val camera = OrbitCamera()
+        camera.follow(Mario64CollisionAssets.battlefield, -2010, 498, -2010)
+        assertEquals(Mario64Game.CAMERA_DISTANCE, camera.distance)
+        assertEquals(-48, camera.pitch)
+    }
+
+    @Test
+    fun deckCrossingsKeepTheCameraOutsideTheBody() {
+        val camera = OrbitCamera()
+        val grid = Mario64CollisionAssets.battlefield
+        camera.follow(grid, -1352, 204, -2021)
+        assertTrue(camera.distance >= 120)
+        camera.follow(grid, -1775, 413, -2140)
+        assertTrue(camera.distance >= 120)
+        camera.follow(grid, 1303, 786, -194)
+        assertTrue(camera.distance >= 120)
+    }
+
+    @Test
+    fun sideContactHurtsOnceAndAStompRebounds() {
+        for (jump in listOf(false, true)) {
+            val game = Mario64Game()
+            val input = InputState()
+            input.set(InputButton.DPAD_UP)
+            input.set(InputButton.B)
+            repeat(37) {
+                input.set(InputButton.A, jump && it == 15)
+                game.update(input)
+            }
+            assertEquals(if (jump) 5 else 4, game.energy)
+            if (jump) assertEquals(36, game.verticalVelocity)
+            repeat(20) { game.update(input) }
+            assertEquals(if (jump) 5 else 4, game.energy)
+            input.set(InputButton.START)
+            game.update(input)
+            assertEquals(5, game.energy)
+        }
+    }
+
+    @Test
+    fun replayLapsStayWithinBudgetAndReset() {
+        val replay = BattlefieldReplay()
+        val frame = RenderContext(32)
+        val input = InputState()
+        repeat(BattlefieldReplay.TICKS * 3) {
+            replay.update(input)
+            frame.beginFrame(320, 240)
+            replay.draw(frame)
+            assertTrue(!replay.failed, "Replay failed at $it")
+            assertEquals(0, frame.droppedCommandCount)
+        }
+        assertEquals(-3000, replay.game.bodyX)
+        assertEquals(5, replay.game.energy)
+    }
+
+    @Test
+    fun jumpAndFallUseAirPoses() {
         val jumpGame = Mario64Game()
         val jumpInput = InputState()
         jumpInput.set(InputButton.A)
