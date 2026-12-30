@@ -5,6 +5,8 @@ import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.convert
 import kotlinx.cinterop.toKString
 import kotlinx.cinterop.usePinned
+import kotlin.native.OsFamily
+import kotlin.native.Platform
 import platform.posix.F_OK
 import platform.posix.SEEK_END
 import platform.posix.SEEK_SET
@@ -56,6 +58,7 @@ class PortableFileStorage(
         }
     }
 
+    @OptIn(kotlin.experimental.ExperimentalNativeApi::class)
     override fun save(key: String, value: ByteArray): Boolean {
         PortableStorageKey.requireValid(key)
         if (value.size > maxRecordSize || !ensureStorageDirectory()) {
@@ -65,6 +68,7 @@ class PortableFileStorage(
         val path = pathFor(key)
         val temporaryPath = "$path.tmp"
         val file = fopen(temporaryPath, "wb") ?: return false
+        var closed: Boolean
         val wrote = try {
             if (value.isEmpty()) {
                 true
@@ -75,16 +79,17 @@ class PortableFileStorage(
                 written.toLong() == value.size.toLong()
             }
         } finally {
-            fflush(file)
-            fclose(file)
+            val flushed = fflush(file) == 0
+            closed = fclose(file) == 0 && flushed
         }
 
-        if (!wrote) {
+        if (!wrote || !closed) {
             remove(temporaryPath)
             return false
         }
 
-        remove(path)
+        // POSIX rename atomically replaces a previous record. The Windows CRT requires removal.
+        if (Platform.osFamily == OsFamily.WINDOWS) remove(path)
         if (rename(temporaryPath, path) != 0) {
             remove(temporaryPath)
             return false
@@ -94,8 +99,7 @@ class PortableFileStorage(
 
     override fun delete(key: String): Boolean {
         PortableStorageKey.requireValid(key)
-        remove(pathFor(key))
-        return true
+        return !exists(key) || remove(pathFor(key)) == 0
     }
 
     override fun exists(key: String): Boolean {

@@ -28,6 +28,8 @@ open class KengineN64GameExtension(private val project: Project) {
     val showPerformanceOverlay: Property<Boolean> = project.objects.property(Boolean::class.java).convention(true)
     /** Advertise a Joybus clock in the ROM header and include its time in the session seed when available. */
     val realTimeClock: Property<Boolean> = project.objects.property(Boolean::class.java).convention(false)
+    /** Use 32 KiB cartridge SRAM for PortableStorage instead of volatile RAM. */
+    val sram: Property<Boolean> = project.objects.property(Boolean::class.java).convention(false)
     /** Optional generated header for the Docker GL backend. Defaults to the game's src/main/c header. */
     val worldMeshHeader: RegularFileProperty = project.objects.fileProperty()
     /** Optional DragonFS rooms.bin emitted with worldMeshHeader by N64World. */

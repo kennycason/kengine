@@ -350,7 +350,18 @@ int kengine_n64_session_seed(void) {
     return (int)seed;
 }
 
-/* Storage: backed by in-memory slots (EEPROM/SRAM persistence TODO) */
+#ifdef KENGINE_N64_SRAM
+#include <sram.h>
+static int cart_read(void *dst, int offset, int length) {
+    data_cache_hit_writeback_invalidate(dst, length);
+    return sram_read(dst, offset, length) == length;
+}
+static int cart_write(const void *src, int offset, int length) {
+    data_cache_hit_writeback((void *)src, length);
+    return sram_write(src, offset, length) == length;
+}
+#include "kengine_n64_sram.h"
+#else
 typedef struct {
     char key[KENGINE_N64_STORAGE_KEY_MAX];
     unsigned char data[KENGINE_N64_STORAGE_VALUE_MAX];
@@ -379,20 +390,21 @@ static int storage_find_free_slot(void) {
 }
 
 int kengine_n64_storage_load(const char* key, void* destination, int max_bytes) {
-    if (!key || !destination || max_bytes <= 0) return -1;
+    if (!key) return -1;
 
     int slot = storage_find_slot(key);
     if (slot < 0) return -1;
 
     int copy_size = g_storage_slots[slot].size;
-    if (copy_size > max_bytes) copy_size = max_bytes;
+    if (!destination) return copy_size;
+    if (copy_size > max_bytes) return -1;
 
     memcpy(destination, g_storage_slots[slot].data, copy_size);
     return copy_size;
 }
 
 int kengine_n64_storage_save(const char* key, const void* data, int size) {
-    if (!key) return 0;
+    if (!key || !*key || strlen(key) >= KENGINE_N64_STORAGE_KEY_MAX || (!data && size)) return 0;
     if (size < 0 || size > KENGINE_N64_STORAGE_VALUE_MAX) return 0;
 
     int slot = storage_find_slot(key);
@@ -430,6 +442,8 @@ int kengine_n64_storage_exists(const char* key) {
     if (!key) return 0;
     return storage_find_slot(key) >= 0 ? 1 : 0;
 }
+
+#endif
 
 /* 5x7 bitmap font (printable ASCII 32-127) */
 static const unsigned char kengine_font[96][7] = {
@@ -1808,7 +1822,12 @@ int main(void) {
     kengine_audio_init();
 #endif
 
+#ifdef KENGINE_N64_SRAM
+    sram_init();
+    cart_init();
+#else
     memset(g_storage_slots, 0, sizeof(g_storage_slots));
+#endif
 
     disable_interrupts();
     kotlin_runtime_start();

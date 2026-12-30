@@ -202,7 +202,7 @@ The timing overlay now measures short intervals with libdragon's
 `TICKS_READ` and `TICKS_DISTANCE`. Keeping a 64-bit start time live across
 the O32 Kotlin call could add a counter period (about 91,626 ms) to `K`.
 
-### Astralia frame and audio timing
+### Astra 64 frame and audio timing
 
 An instrumented Bell Warden fight in headless ares v148 with 8 MiB exposed
 stack tracing in the aggressive Kotlin/Native scheduler even with `gc=noop`.
@@ -225,7 +225,7 @@ disabled. Hardware and host playback need separate checks.
 ### Seed state and allocator pages
 
 Check startup heap use as well as growth over time. In an instrumented
-Astralia replay in headless ares with 8 MiB, adding fields to the atlas
+Astra 64 replay in headless ares with 8 MiB, adding fields to the atlas
 companion increased its size in the linked Kotlin type metadata from
 64 to 76 bytes. The allocator needed a separate page for that size class.
 At frame zero, heap use grew from 4,290 to 4,418 KiB. The first visible
@@ -263,7 +263,7 @@ duplicates shared corners when the color changes. All lists share 12 KiB
 of scratch space at recording time. Meshes above 256 triangles or 768
 source vertices and textured meshes keep the material passes.
 
-In an instrumented Astralia run on ares v148 with 8 MiB, starting all
+In an instrumented Astra 64 run on ares v148 with 8 MiB, starting all
 eight mixer channels and drawing all 57 resident meshes left about 16 KB
 free with the original lists and 390 KB with the packed lists using the
 same game code. Each mesh was drawn separately at the same camera pose.
@@ -452,13 +452,10 @@ this. Include format, padding, palettes and tile splitting in the report.
   strings in Snake and the model demo, save/load arrays, input handlers and
   room resets. A stable title screen cannot prove a complete play session.
 - **Saving.** [N64PortableStorage](../kengine-n64/src/main/kotlin/KengineN64Storage.kt)
-  allocates a 64 KiB destination even for a missing record. The C host has 16
-  RAM slots of 512 bytes, a 32-byte key buffer including terminator, and clears
-  them on startup. Long names can be truncated on save and fail lookup.
-  Validate the combined namespace and key, use a reusable 512-byte scratch
-  buffer, and report storage capability. For persistent progress choose a
-  supported medium, version records, keep the last valid copy and test a
-  power cycle, corruption and interrupted writes.
+  queries record size before allocating. Games may opt into
+  [cartridge SRAM](NINTENDO_64.md#cartridge-saves) or keep the default 16
+  volatile 512-byte slots. Measure synchronous write latency and test a cold
+  boot and power cycle on each target flashcart.
 - **Asset ownership.** `:games:n64-demo:preflightN64DemoAssets` already inspects
   a local Samus OBJ as a benchmark only. It reports 345 source positions,
   482 triangles, 27 materials and 18 textures, largest 96×68. OBJ positions

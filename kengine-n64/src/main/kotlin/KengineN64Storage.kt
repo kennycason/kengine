@@ -11,6 +11,7 @@ import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.usePinned
 
 private const val N64_STORAGE_KEY_PREFIX_MAX_LENGTH = 16
+private const val N64_STORAGE_KEY_MAX_LENGTH = 31
 
 class N64PortableStorage(
     namespace: String,
@@ -19,22 +20,25 @@ class N64PortableStorage(
     private val keyPrefix = sanitizeKeyPrefix(namespace)
 
     override fun load(key: String): ByteArray? {
-        val hostKey = hostKey(key)
-        val destination = ByteArray(maxRecordSize)
+        val hostKey = hostKey(key) ?: return null
+        val size = kengine_n64_storage_load(hostKey, null, 0)
+        if (size < 0 || size > maxRecordSize) return null
+        val destination = ByteArray(size)
+        if (size == 0) return destination
         val read = destination.usePinned { pinned ->
             kengine_n64_storage_load(hostKey, pinned.addressOf(0), destination.size)
         }
-        if (read < 0) {
+        if (read != size) {
             return null
         }
-        return destination.copyOf(read)
+        return destination
     }
 
     override fun save(key: String, value: ByteArray): Boolean {
         if (value.size > maxRecordSize) {
             return false
         }
-        val hostKey = hostKey(key)
+        val hostKey = hostKey(key) ?: return false
         val result = if (value.isEmpty()) {
             kengine_n64_storage_save(hostKey, null, 0)
         } else {
@@ -46,19 +50,25 @@ class N64PortableStorage(
     }
 
     override fun delete(key: String): Boolean {
-        val hostKey = hostKey(key)
+        val hostKey = hostKey(key) ?: return false
         return kengine_n64_storage_delete(hostKey) == 1
     }
 
     override fun exists(key: String): Boolean {
-        val hostKey = hostKey(key)
+        val hostKey = hostKey(key) ?: return false
         return kengine_n64_storage_exists(hostKey) == 1
     }
 
-    private fun hostKey(key: String): String {
+    private var cachedKey = ""
+    private var cachedHostKey = ""
+
+    private fun hostKey(key: String): String? {
+        if (key == cachedKey && key.isNotEmpty()) return cachedHostKey
         PortableStorageKey.requireValid(key)
+        if (keyPrefix.length + 1 + key.length > N64_STORAGE_KEY_MAX_LENGTH) return null
         val hostKey = "$keyPrefix.$key"
-        PortableStorageKey.requireValid(hostKey)
+        cachedKey = key
+        cachedHostKey = hostKey
         return hostKey
     }
 }

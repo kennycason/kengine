@@ -718,10 +718,12 @@ fun registerGameBuildTasks(
     val updateHz = extension.updateHz.get()
     require(updateHz in 0..60) { "N64 updateHz must be in 0..60" }
     val realTimeClock = extension.realTimeClock.get()
+    val sram = extension.sram.get()
     val hostFlags = buildList {
         if (updateHz > 0) add("-DKENGINE_N64_UPDATE_HZ=$updateHz")
         if (!extension.showPerformanceOverlay.get()) add("-DKENGINE_N64_HIDE_PERF=1")
         if (extension.cpuAudioMixer.get()) add("-DKENGINE_N64_CPU_MIXER=1")
+        if (sram) add("-DKENGINE_N64_SRAM=1")
         if (realTimeClock) add("-DKENGINE_N64_RTC=1")
     }
     val mainClass = extension.mainClass.get()
@@ -1387,6 +1389,7 @@ fun registerGameBuildTasks(
         inputs.file(kotlinApiHeader)
         inputs.file(file("src/main/c/main.c"))
         inputs.file(file("src/main/c/kengine_n64_clock.h"))
+        inputs.file(file("src/main/c/kengine_n64_sram.h"))
         inputs.file(file("src/main/c/kengine_n64_input.h"))
         inputs.file(file("src/main/c/kengine_n64_pcm.h"))
         inputs.file(file("src/main/c/kengine_n64_gl_list.h"))
@@ -1411,6 +1414,7 @@ fun registerGameBuildTasks(
 
             file("src/main/c/main.c").copyTo(staging.resolve("src/main.c"), overwrite = true)
             file("src/main/c/kengine_n64_clock.h").copyTo(staging.resolve("src/kengine_n64_clock.h"), overwrite = true)
+            file("src/main/c/kengine_n64_sram.h").copyTo(staging.resolve("src/kengine_n64_sram.h"), overwrite = true)
             file("src/main/c/kengine_n64_input.h").copyTo(staging.resolve("src/kengine_n64_input.h"), overwrite = true)
             file("src/main/c/kengine_n64_pcm.h").copyTo(staging.resolve("src/kengine_n64_pcm.h"), overwrite = true)
             file("src/main/c/kengine_n64_gl_list.h").copyTo(staging.resolve("src/kengine_n64_gl_list.h"), overwrite = true)
@@ -1499,6 +1503,7 @@ fun registerGameBuildTasks(
                 |SOURCE_DIR=src
                 |BUILD_DIR=build
                 |include ${'$'}(N64_INST)/include/n64.mk
+                |${if (sram) "N64_ROM_SAVETYPE = sram256k" else ""}
                 |${if (realTimeClock) "N64_ROM_RTC = true" else ""}
                 |
                 |all: $artifactBaseName.z64
@@ -1539,6 +1544,7 @@ fun registerGameBuildTasks(
 
         inputs.file(file("src/main/c/main.c"))
         inputs.file(file("src/main/c/kengine_n64_clock.h"))
+        inputs.file(file("src/main/c/kengine_n64_sram.h"))
         inputs.file(file("src/main/c/kengine_n64_input.h"))
         inputs.file(file("src/main/c/kengine_n64_pcm.h"))
         inputs.property("hostFlags", hostFlags)
@@ -1638,6 +1644,7 @@ fun registerGameBuildTasks(
 
         inputs.file(gameElf)
         inputs.property("realTimeClock", realTimeClock)
+        inputs.property("sram", sram)
         outputs.file(gameZ64)
 
         doFirst {
@@ -1661,10 +1668,15 @@ fun registerGameBuildTasks(
 
     tasks.named(buildTaskName) {
         doLast {
-            if (realTimeClock) {
+            if (realTimeClock || sram) {
                 exec {
                     applyN64Environment(this::environment)
-                    commandLine(mips64Tool("ed64romconfig").absolutePath, "--rtc", gameZ64.get().asFile.absolutePath)
+                    commandLine(buildList {
+                        add(mips64Tool("ed64romconfig").absolutePath)
+                        if (sram) addAll(listOf("--savetype", "sram256k"))
+                        if (realTimeClock) add("--rtc")
+                        add(gameZ64.get().asFile.absolutePath)
+                    })
                 }
             }
             exec {

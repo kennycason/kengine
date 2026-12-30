@@ -73,6 +73,22 @@ and revisit that world. See [reproducible worlds](ARCHITECTURE.md#reproducible-w
 for the portable code editor and deterministic generator. Leave the clock
 disabled for fixed replays.
 
+### Cartridge saves
+
+Set `sram.set(true)` inside `kengineN64` to back the game's `PortableStorage`
+with 32 KiB SRAM. Both ROM builders declare SRAM in the header and can combine
+it with RTC. Check that the emulator or flashcart uses SRAM 256 Kbit. Follow
+the cart's instructions for flushing saves before changing ROMs.
+
+The first 256 bytes are reserved for boot probes. There are eight keys,
+each up to 1,968 bytes. The combined namespace, dot and
+key must fit 31 ASCII characters. Without SRAM, the default remains 16 volatile
+512-byte slots. A save alternates between two checksummed banks, commits the
+header last and reads back the result. Startup selects the newest valid copy.
+Check save/delete results and version your own payload. Save at checkpoints,
+outside rendering. The host performs synchronous DMA. Run
+`sh kengine-n64/test-runtime-stubs.sh` for simulated power loss and corruption.
+
 ### Simulation timing and diagnostics
 
 By default the N64 host updates once per rendered frame and displays performance
@@ -135,14 +151,14 @@ enabling this option.
 For a sequenced score, use the [portable audio helpers](ARCHITECTURE.md#sequencing-music-and-effects)
 once per simulation tick. Both N64 mixers change the volume of a repeated
 music ID without restarting the sample. Several ticks can run between
-buffer refills. At 60 Hz Astralia uses `MusicLoop(fadeStep = 35, silentTicks = 6)`
+buffer refills. At 60 Hz Astra 64 uses `MusicLoop(fadeStep = 35, silentTicks = 6)`
 to leave time for the outgoing loop to reach silence. Cue priorities
 choose which sounds to submit for a tick. Once submitted, a sound uses
 the host's usual channel selection.
 
 N64 static libraries use `gc=noop` with the manual scheduler. No collection
 runs during play. Reuse objects and check heap use during a long session.
-See the [Astralia measurements](N64_PERFORMANCE.md#astralia-frame-and-audio-timing).
+See the [Astra 64 measurements](N64_PERFORMANCE.md#astra-64-frame-and-audio-timing).
 
 ### Streaming rooms and keeping shared meshes
 
