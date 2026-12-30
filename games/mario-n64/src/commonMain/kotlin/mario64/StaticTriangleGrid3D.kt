@@ -451,13 +451,24 @@ class StaticTriangleGrid3D(
                 if (gap >= travel) continue
                 // Only multiply after rejecting distant planes. The camera arm
                 // is under 1024 units, so both Q10 factors fit in a signed Int.
-                val t = maxOf(0, gap) * NORMAL_SCALE / travel
+                var t = maxOf(0, gap) * NORMAL_SCALE / travel
                 if (t >= best) continue
+                // At grazing angles the padded plane can start at the target
+                // even though the finite triangle is far along the arm. Clip
+                // to its bounds before projecting away the dominant axis.
+                if (padding > 0) {
+                    t = maxOf(t, boundsEntry(base, 0, x, dx, padding))
+                    if (t >= best) continue
+                    t = maxOf(t, boundsEntry(base, 1, y, dy, padding))
+                    if (t >= best) continue
+                    t = maxOf(t, boundsEntry(base, 2, z, dz, padding))
+                    if (t >= best || t * travel / NORMAL_SCALE > absInt(start) + padding * NORMAL_SCALE) continue
+                }
                 if (containsHit(base, x + dx * t / NORMAL_SCALE, y + dy * t / NORMAL_SCALE,
                         z + dz * t / NORMAL_SCALE, padding)
                 ) {
                     best = t
-                } else if (padding > 0 && absInt(start) <= travel) {
+                } else if (padding > 0 && absInt(start) <= travel && t * travel < absInt(start) * NORMAL_SCALE) {
                     // A grazing ray may enter the triangle after it enters the
                     // padded plane. Check the actual crossing before discarding.
                     val crossing = absInt(start) * NORMAL_SCALE / travel
@@ -471,6 +482,19 @@ class StaticTriangleGrid3D(
         return best
     }
 
+    private fun boundsEntry(base: Int, axis: Int, start: Int, delta: Int, padding: Int): Int {
+        val a = vertices[triangles[base] * VERTEX_STRIDE + axis]
+        val b = vertices[triangles[base + 1] * VERTEX_STRIDE + axis]
+        val c = vertices[triangles[base + 2] * VERTEX_STRIDE + axis]
+        val low = minOf(a, b, c) - padding
+        val high = maxOf(a, b, c) + padding
+        return when {
+            start < low -> if (delta > 0) (low - start) * NORMAL_SCALE / delta else NORMAL_SCALE
+            start > high -> if (delta < 0) (high - start) * NORMAL_SCALE / delta else NORMAL_SCALE
+            else -> 0
+        }
+    }
+
     private fun containsHit(base: Int, x: Int, y: Int, z: Int, padding: Int): Boolean {
         val nx = triangles[base + TRIANGLE_NORMAL_X]
         val ny = triangles[base + TRIANGLE_NORMAL_Y]
@@ -479,9 +503,12 @@ class StaticTriangleGrid3D(
         val ay = absInt(ny)
         val az = absInt(nz)
         return when {
-            ay >= ax && ay >= az -> projectedHit(base, 2, 0, z, x, padding)
-            ax >= az -> projectedHit(base, 1, 2, y, z, padding)
-            else -> projectedHit(base, 0, 1, x, y, padding)
+            ay >= ax && ay >= az -> boundsEntry(base, 1, y, 0, padding + 2) == 0 &&
+                projectedHit(base, 2, 0, z, x, padding)
+            ax >= az -> boundsEntry(base, 0, x, 0, padding + 2) == 0 &&
+                projectedHit(base, 1, 2, y, z, padding)
+            else -> boundsEntry(base, 2, z, 0, padding + 2) == 0 &&
+                projectedHit(base, 0, 1, x, y, padding)
         }
     }
 

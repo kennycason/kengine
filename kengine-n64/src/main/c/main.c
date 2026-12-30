@@ -1075,6 +1075,7 @@ static void w3d_gl_submit_mesh(
 
     int tex_mat_map[32];
     int material_modes[32];
+    unsigned passes = 1u << KENGINE_WORLD_MATERIAL_OPAQUE;
     memset(tex_mat_map, -1, sizeof(tex_mat_map));
     for (int i = 0; i < 32; i++) {
         material_modes[i] = KENGINE_WORLD_MATERIAL_OPAQUE;
@@ -1085,6 +1086,9 @@ static void w3d_gl_submit_mesh(
             if (mi >= 0 && mi < 32) {
                 tex_mat_map[mi] = i;
                 material_modes[mi] = mesh->textures[i].material_mode;
+                if ((unsigned)material_modes[mi] <= KENGINE_WORLD_MATERIAL_TRANSLUCENT) {
+                    passes |= 1u << material_modes[mi];
+                }
             }
         }
     }
@@ -1095,8 +1099,9 @@ static void w3d_gl_submit_mesh(
      * each material and do not need to issue N64-specific render state.
      */
     for (int pass = KENGINE_WORLD_MATERIAL_OPAQUE;
-         pass <= KENGINE_WORLD_MATERIAL_TRANSLUCENT_DECAL;
+         pass <= KENGINE_WORLD_MATERIAL_TRANSLUCENT;
          pass++) {
+        if (!(passes & (1u << pass))) continue;
         if (pass == KENGINE_WORLD_MATERIAL_OPAQUE) {
             glDisable(GL_ALPHA_TEST);
             glDisable(GL_BLEND);
@@ -1112,8 +1117,9 @@ static void w3d_gl_submit_mesh(
             glDisable(GL_ALPHA_TEST);
             glEnable(GL_BLEND);
             glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-            /* libdragon maps GL_EQUAL to the RDP's coplanar decal Z mode. */
-            glDepthFunc(GL_EQUAL);
+            /* Reserve the RDP's coplanar test for exact decals. Offset
+             * overlays still need to disappear behind opaque geometry. */
+            glDepthFunc(pass == KENGINE_WORLD_MATERIAL_TRANSLUCENT_DECAL ? GL_EQUAL : GL_LESS);
             glDepthMask(GL_FALSE);
         }
 

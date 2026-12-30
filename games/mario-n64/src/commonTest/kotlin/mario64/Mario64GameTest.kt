@@ -40,6 +40,7 @@ class Mario64GameTest {
         assertEquals(15, Mario64ModelAssets.BATTLEFIELD_OPAQUE_MATERIAL_COUNT)
         assertEquals(2, Mario64ModelAssets.BATTLEFIELD_MASKED_MATERIAL_COUNT)
         assertEquals(1, Mario64ModelAssets.BATTLEFIELD_TRANSLUCENT_DECAL_MATERIAL_COUNT)
+        assertEquals(1, Mario64ModelAssets.BATTLEFIELD_RAISED_DECAL_MATERIAL_COUNT)
     }
 
     @Test
@@ -503,6 +504,66 @@ class Mario64GameTest {
     }
 
     @Test
+    fun cameraSlidesPastThePostAndWallJoinWithoutSnapping() {
+        val grid = Mario64CollisionAssets.battlefield
+        fun followPath(startX: Int, startZ: Int, stepZ: Int, turn: Int, ticks: Int) {
+            val camera = OrbitCamera()
+            camera.follow(grid, startX, 0, startZ)
+            repeat(ticks) { tick ->
+                val z = startZ + (tick + 1) * stepZ
+                val oldX = camera.x
+                val oldY = camera.y
+                val oldZ = camera.z
+                val oldPitch = camera.pitch
+                val oldYaw = camera.viewYaw
+                camera.orbit(turn, 0)
+                camera.follow(grid, startX, 0, z)
+                assertTrue(abs(camera.pitch - oldPitch) <= 32)
+                assertTrue(abs(wrapAngle(camera.viewYaw - oldYaw + 512) - 512) <= 24)
+                val dx = camera.x - oldX
+                val dy = camera.y - oldY
+                val dz = camera.z - oldZ
+                assertTrue(dx * dx + dy * dy + dz * dz <= 140 * 140, "abrupt camera movement at tick $tick")
+                assertTrue(camera.distance >= 190)
+                assertEquals(1024, grid.clearFraction(startX, 90, z,
+                    camera.x - startX, camera.y - 90, camera.z - z, 0))
+            }
+        }
+        followPath(-1020, 800, -12, 0, 45)
+        followPath(-1038, 512, 0, 1, 58)
+        followPath(-836, 765, 0, 1, 58)
+    }
+
+    @Test
+    fun constrainedCameraSettlesAndRecoversItsRequestedOrbit() {
+        val grid = Mario64CollisionAssets.battlefield
+        val camera = OrbitCamera()
+        repeat(40) { camera.follow(grid, -1400, 0, 250) }
+        val x = camera.x
+        val y = camera.y
+        val z = camera.z
+        repeat(24) {
+            camera.follow(grid, -1400, 0, 250)
+            assertEquals(x, camera.x)
+            assertEquals(y, camera.y)
+            assertEquals(z, camera.z)
+        }
+        repeat(50) { camera.follow(grid, -2010, 498, -2010) }
+        assertEquals(128, camera.viewYaw)
+        assertEquals(-48, camera.pitch)
+        assertEquals(Mario64Game.CAMERA_DISTANCE, camera.distance)
+    }
+
+    @Test
+    fun aGrazingCameraRayCanClearTheEndOfThePost() {
+        val grid = Mario64CollisionAssets.battlefield
+        // The extended diagonal wall plane passes through the padded origin,
+        // but the actual face ends before it reaches this vertical arm.
+        assertEquals(1024, grid.clearFraction(-1112, 90, 607, -16, 649, -16, 30))
+        assertTrue(grid.clearFraction(-1112, 90, 607, -40, 0, -95, 30) < 1024)
+    }
+
+    @Test
     fun crouchJumpLocksMomentumAndRequiresANewZPressToPound() {
         val game = Mario64Game()
         val input = InputState()
@@ -522,9 +583,29 @@ class Mario64GameTest {
         game.update(input)
         input.set(InputButton.Z)
         val before = game.bodyX
+        val height = game.bodyY
+        val z = game.bodyZ
+        val frame = RenderContext(32)
+        repeat(Mario64Game.POUND_FLIP_TICKS) { tick ->
+            // Repeated presses during the flip must not extend the hang time.
+            input.set(InputButton.Z, tick % 2 == 0)
+            game.update(input)
+            assertEquals(AirMove.POUND_FLIP, game.airMove)
+            assertEquals(0, game.verticalVelocity)
+            assertEquals(height, game.bodyY)
+            assertEquals(before, game.bodyX)
+            assertEquals(z, game.bodyZ)
+            frame.beginFrame(320, 240)
+            game.draw(frame)
+            assertEquals(wrapAngle((tick + 1) * 1024 / Mario64Game.POUND_FLIP_TICKS),
+                commandFieldForType(frame, RenderCommandType.DRAW_MESH_3D, RenderCommandBuffer.FIELD_PARAM))
+        }
+        input.set(InputButton.Z)
         game.update(input)
+        assertEquals(AirMove.POUND, game.airMove)
         assertEquals(Mario64Game.MARIO_POUND_MESH_ID, drawMarioMeshId(game))
         assertEquals(before, game.bodyX)
+        assertEquals(height - 80, game.bodyY)
         assertEquals(-80, game.verticalVelocity)
         repeat(8) { game.update(input) }
         assertTrue(game.isGrounded)

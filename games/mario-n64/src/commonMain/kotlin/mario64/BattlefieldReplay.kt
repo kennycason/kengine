@@ -25,10 +25,11 @@ class BattlefieldReplay : PortableReplay<Mario64Game>(Mario64Game()) {
             36 -> game.verticalVelocity == 56 && game.energy == 5
             192 -> game.airMove == AirMove.LONG_JUMP
             224 -> game.airMove == AirMove.BACKFLIP
-            272 -> game.airMove == AirMove.POUND
+            272 -> game.airMove == AirMove.POUND_FLIP
+            272 + Mario64Game.POUND_FLIP_TICKS -> game.airMove == AirMove.POUND && game.verticalVelocity == -80
             300 -> game.bodyY == 2147 && game.bossHealth == 3
             318 -> game.bossHealth == 2
-            333 -> game.bossHealth == 0 && game.energy == 5
+            333 + Mario64Game.POUND_FLIP_TICKS -> game.bossHealth == 0 && game.energy == 5
             TICKS - 1 -> game.isGrounded && game.bodyY == 485
             else -> true
         }

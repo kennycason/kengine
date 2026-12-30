@@ -8,14 +8,14 @@ import com.kengine.render.RenderAssetId
 import com.kengine.render.RenderContext
 import kotlin.math.abs
 
-internal enum class AirMove { NORMAL, LONG_JUMP, BACKFLIP, POUND }
+internal enum class AirMove { NORMAL, LONG_JUMP, BACKFLIP, POUND_FLIP, POUND }
 
 class Mario64Game : PortableGame {
     override val storageNamespace: String = "mario64"
 
     private val edges = InputEdges()
     private val collision = Mario64CollisionAssets.battlefield
-    private val camera = OrbitCamera()
+    private val camera = OrbitCamera(CAMERA_DISTANCE, CAMERA_TARGET_HEIGHT)
     private val boss = BattlefieldEnemy(1450, -2350, boss = true)
     private val enemies = arrayOf(
         BattlefieldEnemy(-2580, -2450),
@@ -102,8 +102,10 @@ class Mario64Game : PortableGame {
                 moving -> launch(AirMove.LONG_JUMP, 40)
                 else -> launch(AirMove.BACKFLIP, 64)
             }
-        } else if (!playerGrounded && edges.justPressed(InputButton.Z)) {
-            launch(AirMove.POUND, -76)
+        } else if (airMove == AirMove.POUND_FLIP) {
+            if (airTicks >= POUND_FLIP_TICKS) launch(AirMove.POUND, TERMINAL_FALL_VELOCITY)
+        } else if (!playerGrounded && airMove != AirMove.POUND && edges.justPressed(InputButton.Z)) {
+            launch(AirMove.POUND_FLIP, 0)
         }
 
         if (airMove != AirMove.NORMAL) {
@@ -116,7 +118,7 @@ class Mario64Game : PortableGame {
             dz = trigMul(impulse, cosAngle(playerYaw))
         }
         if (!playerGrounded) airTicks++
-        stepPlayer(dx, dz)
+        if (airMove != AirMove.POUND_FLIP) stepPlayer(dx, dz)
         if (playerY < collision.minY - FALL_RESET_DISTANCE ||
             !updateEnemies(previousY, input.isPressed(InputButton.A))
         ) {
@@ -167,7 +169,7 @@ class Mario64Game : PortableGame {
         // the walk/run transition and never advance it from draw().
         val travel = maxOf(dx, dz) + minOf(dx, dz) * 3 / 8
         pose = when {
-            airMove == AirMove.POUND -> MARIO_POUND_MESH_ID
+            airMove == AirMove.POUND_FLIP || airMove == AirMove.POUND -> MARIO_POUND_MESH_ID
             airMove == AirMove.LONG_JUMP || airMove == AirMove.BACKFLIP -> MARIO_JUMP_MESH_ID
             !playerGrounded -> if (playerVerticalVelocity > 0) MARIO_JUMP_MESH_ID else MARIO_FALL_MESH_ID
             crouch -> MARIO_CROUCH_MESH_ID
@@ -189,6 +191,7 @@ class Mario64Game : PortableGame {
         // Rotate around the torso instead of swinging the feet around the origin.
         val pitch = when (airMove) {
             AirMove.BACKFLIP -> -minOf(1024, airTicks * 1024 / 28)
+            AirMove.POUND_FLIP -> airTicks * 1024 / POUND_FLIP_TICKS
             AirMove.LONG_JUMP -> 36
             else -> 0
         }
@@ -373,6 +376,7 @@ class Mario64Game : PortableGame {
         private const val GRAVITY = 4
         private const val JUMP_VELOCITY = 48
         private const val TERMINAL_FALL_VELOCITY = -80
+        internal const val POUND_FLIP_TICKS = 8
         private const val FALL_RESET_DISTANCE = 2048
         private const val BODY_RADIUS = 50
         private const val WALL_SAMPLE_HEIGHT = 60

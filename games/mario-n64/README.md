@@ -25,7 +25,7 @@ module. Files beside this README are outside the build output.
 | Z on the ground | Crouch or move slowly |
 | Z + A while moving | Long jump in the takeoff direction |
 | Z + A at rest | Backflip away from the direction you're facing |
-| Press Z in the air | Ground pound. Release Z first after a crouch jump |
+| Press Z in the air | Tuck, flip forward and ground pound. Release Z first after a crouch jump |
 | Start | Reset the player, camera and encounters |
 | L + Start | Reset at the summit facing Bowser |
 
@@ -34,6 +34,8 @@ from above. Side hits cost one energy point, or two against Bowser. The
 yellow meter shows energy after damage. Losing all five points returns
 you to the start. Bowser winds up before charging. His red meter has three
 points. A stomp takes one and a ground pound takes two.
+The flip holds position for eight simulation ticks. Extra presses during
+the flip or descent cannot restart it. The drop starts at full fall speed.
 
 ## Testing the renderer
 
@@ -45,10 +47,18 @@ the first lap with later laps to distinguish first-use GL lists from ongoing
 growth. The JVM tests run three laps and exercise camera clearance with
 wall, hillside and bridge fixtures.
 
-The camera queries only cells covered by its arm in the battlefield grid.
-It retracts before a surface and eases back out. Close walls can raise
-the view. Low decks can force a temporary side view. The requested orbit
-is retained. The camera does not hide geometry or change player collision.
+The orbit camera accepts an arm length and target height. It checks the
+current sight line and looks four ticks ahead when moving or turning.
+It can shorten the arm, raise the view or slide sideways near a corner.
+The camera keeps the requested orbit and returns toward it as space opens.
+Tight decks can still force a quick correction to keep the view clear.
+A settled camera skips repeat casts until the target, grid or input changes.
+
+The 17 round shadows use the host's depth-tested translucent pass. The
+baker raises only their render vertices by eight world units to keep the
+shadows clear of the grass. To check them on target, look down while
+circling the shadow near X −3066, Z −3253. Its edge should stay round,
+and solid objects should still hide it.
 
 ## Player collision
 

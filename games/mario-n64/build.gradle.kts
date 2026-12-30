@@ -56,6 +56,7 @@ val generateMario64ModelAssets by tasks.registering {
 
     doLast {
         val battlefield = parseDaeWorld(battlefieldDaeFile, battlefieldTextureDir)
+            .raiseGroundDecal("tex_900B000.png", 8)
         val staticMario = parseDaeWorld(
             marioDaeFile,
             marioTextureDir,
@@ -205,7 +206,33 @@ enum class BakedTextureFormat(val cName: String) {
 enum class BakedMaterialMode(val value: Int, val cName: String) {
     OPAQUE(0, "KENGINE_WORLD_MATERIAL_OPAQUE"),
     MASKED(1, "KENGINE_WORLD_MATERIAL_MASKED"),
-    TRANSLUCENT_DECAL(2, "KENGINE_WORLD_MATERIAL_TRANSLUCENT_DECAL")
+    TRANSLUCENT_DECAL(2, "KENGINE_WORLD_MATERIAL_TRANSLUCENT_DECAL"),
+    RAISED_DECAL(3, "KENGINE_WORLD_MATERIAL_TRANSLUCENT")
+}
+
+// A separately triangulated shadow can end up behind its receiver after
+// quantization. Offset only the selected render vertices, after collision baking.
+fun BakedMario64World.raiseGroundDecal(filename: String, lift: Int): BakedMario64World {
+    val decal = textures.single { it.filename == filename }
+    require(decal.materialMode == BakedMaterialMode.TRANSLUCENT_DECAL && lift > 0)
+    val raised = mutableSetOf<Int>()
+    val other = mutableSetOf<Int>()
+    for (i in triangles.indices step 4) {
+        val indices = if (triangles[i + 3] == decal.materialIndex) raised else other
+        for (corner in 0..2) indices += triangles[i + corner]
+    }
+    require(raised.isNotEmpty() && raised.none { it in other }) { "Expected independent decal vertices for $filename" }
+    val positions = vertices.toMutableList()
+    for (index in raised) {
+        val y = index * 5 + 1
+        positions[y] += lift
+        require(positions[y] <= Short.MAX_VALUE)
+    }
+    val modes = materialModes.toMutableList()
+    modes[decal.materialIndex] = BakedMaterialMode.RAISED_DECAL.value
+    return copy(vertices = positions, materialModes = modes, textures = textures.map {
+        if (it === decal) it.copy(materialMode = BakedMaterialMode.RAISED_DECAL) else it
+    })
 }
 
 enum class BakedTextureWrap(val cName: String) {
@@ -854,7 +881,8 @@ fun renderMario64ModelAssets(
         appendLine("    const val BATTLEFIELD_TEXTURE_COUNT = ${battlefield.textures.size}")
         appendLine("    const val BATTLEFIELD_OPAQUE_MATERIAL_COUNT = ${battlefield.materialModes.count { it == BakedMaterialMode.OPAQUE.value }}")
         appendLine("    const val BATTLEFIELD_MASKED_MATERIAL_COUNT = ${battlefield.materialModes.count { it == BakedMaterialMode.MASKED.value }}")
-        appendLine("    const val BATTLEFIELD_TRANSLUCENT_DECAL_MATERIAL_COUNT = ${battlefield.materialModes.count { it == BakedMaterialMode.TRANSLUCENT_DECAL.value }}")
+        appendLine("    const val BATTLEFIELD_TRANSLUCENT_DECAL_MATERIAL_COUNT = ${battlefield.materialModes.count { it == BakedMaterialMode.TRANSLUCENT_DECAL.value || it == BakedMaterialMode.RAISED_DECAL.value }}")
+        appendLine("    const val BATTLEFIELD_RAISED_DECAL_MATERIAL_COUNT = ${battlefield.materialModes.count { it == BakedMaterialMode.RAISED_DECAL.value }}")
         appendLine("    const val MARIO_VERTEX_COUNT = ${mario.vertexCount}")
         appendLine("    const val MARIO_TRIANGLE_COUNT = ${mario.triangleCount}")
         appendLine("    const val MARIO_MATERIAL_COUNT = ${mario.colors.size}")

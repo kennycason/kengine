@@ -16,7 +16,9 @@ typedef enum {
 typedef enum {
     KENGINE_WORLD_MATERIAL_OPAQUE = 0,
     KENGINE_WORLD_MATERIAL_MASKED = 1,
-    KENGINE_WORLD_MATERIAL_TRANSLUCENT_DECAL = 2
+    KENGINE_WORLD_MATERIAL_TRANSLUCENT_DECAL = 2,
+    /* Blended geometry with physical clearance from its receiver. */
+    KENGINE_WORLD_MATERIAL_TRANSLUCENT = 3
 } KengineWorldMaterialMode;
 
 typedef enum {
