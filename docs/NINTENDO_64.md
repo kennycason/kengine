@@ -148,6 +148,29 @@ without touching the RSP. Each gain change takes about 6 ms. A soft limiter
 handles overlapping peaks. Check both frame time and the audio queue when
 enabling this option.
 
+For longer tracks, the Docker build can stream all declared `music(...)`
+assets from DragonFS. Set both `cpuAudioMixer.set(true)` and
+`streamMusic.set(true)`. Use the same `AudioAssetId.music(...)`,
+`loopMusic` and `stopMusic` calls. Reissuing an ID changes its gain without
+restarting it. Fade to zero with `MusicLoop` before changing tracks.
+One-shot effects stay resident and mix into both sides before limiting.
+
+By default the converter writes 22,050 Hz 16-bit stereo PCM (88,200 bytes
+per second). The foreground refills a 256 KiB ring in 1,024-frame chunks.
+For smaller tracks, also set `adpcmMusic.set(true)`. This requires both
+options above. FFmpeg writes raw stereo IMA ADPCM blocks, each containing
+1,017 stereo frames in 1,024 bytes (about 22,200 bytes per second). The
+foreground decodes up to four blocks per call into the same PCM ring.
+This saves cartridge space at the cost of lossy encoding and CPU time.
+
+Budget less than 16 MiB per encoded track and 64 MiB for the whole cartridge.
+The full ring holds just under three seconds of audio. The AI interrupt
+reads only published frames and never decodes or runs filesystem code.
+A stall longer than the available read-ahead can still interrupt music.
+Test level generation, track changes, long sessions and loop boundaries
+on the intended target. With room streaming enabled the same DragonFS
+image contains both the room pack and the tracks.
+
 For a sequenced score, use the [portable audio helpers](ARCHITECTURE.md#sequencing-music-and-effects)
 once per simulation tick. Both N64 mixers change the volume of a repeated
 music ID without restarting the sample. Several ticks can run between

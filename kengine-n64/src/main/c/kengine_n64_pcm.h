@@ -104,6 +104,10 @@ static inline int16_t kengine_pcm_output(int32_t sum) {
     return (int16_t)(sample < 0 ? -limited : limited);
 }
 
+#ifdef KENGINE_N64_STREAM_MUSIC
+#include "kengine_n64_stream.h"
+#endif
+
 /* Mix complete stereo frames, including a possible partial final block.
  * The caller owns the scratch space so an AI interrupt needs no large stack. */
 #define KENGINE_PCM_BLOCK 128
@@ -113,11 +117,16 @@ static inline void kengine_pcm_mix(KenginePcmVoice *channels, int count,
         int n = frames > KENGINE_PCM_BLOCK ? KENGINE_PCM_BLOCK : (int)frames;
         memset(mix, 0, n * sizeof(*mix));
         for (int i = 0; i < count; ++i) kengine_pcm_add(&channels[i], mix, n);
+#ifdef KENGINE_N64_STREAM_MUSIC
+        kengine_stream_mix(mix, buffer, n);
+        buffer += 2 * n;
+#else
         for (int i = 0; i < n; ++i) {
             int16_t sample = kengine_pcm_output(mix[i]);
             *buffer++ = sample;
             *buffer++ = sample;
         }
+#endif
         frames -= n;
     }
 }

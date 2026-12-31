@@ -25,6 +25,10 @@ open class KengineN64GameExtension(private val project: Project) {
     val updateHz: Property<Int> = project.objects.property(Int::class.java).convention(0)
     /** Mix resident mono PCM on the CPU, with an interrupt fallback during long updates. */
     val cpuAudioMixer: Property<Boolean> = project.objects.property(Boolean::class.java).convention(false)
+    /** Read music as stereo PCM from DragonFS with the CPU mixer. Effects stay resident. */
+    val streamMusic: Property<Boolean> = project.objects.property(Boolean::class.java).convention(false)
+    /** Encode streamed tracks as stereo IMA ADPCM blocks. */
+    val adpcmMusic: Property<Boolean> = project.objects.property(Boolean::class.java).convention(false)
     val showPerformanceOverlay: Property<Boolean> = project.objects.property(Boolean::class.java).convention(true)
     /** Advertise a Joybus clock in the ROM header and include its time in the session seed when available. */
     val realTimeClock: Property<Boolean> = project.objects.property(Boolean::class.java).convention(false)

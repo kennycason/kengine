@@ -535,16 +535,16 @@ fun ffmpegRgbaCommand(source: File, output: File): List<String> {
     )
 }
 
-fun ffmpegPcmCommand(source: File, output: File): List<String> {
+fun ffmpegPcmCommand(source: File, output: File, channels: Int, adpcm: Boolean): List<String> {
     return listOf(
         ffmpegExecutable.get(),
         "-hide_banner", "-loglevel", "error", "-y",
         "-i", source.absolutePath,
-        "-ac", "1",
+        "-ac", channels.toString(),
         "-ar", "22050",
-        "-f", "s16be",
-        output.absolutePath
-    )
+        "-map", "0:a:0"
+    ) + (if (adpcm) listOf("-c:a", "adpcm_ima_wav", "-block_size", "1024", "-f", "data")
+         else listOf("-f", "s16be")) + output.absolutePath
 }
 
 fun objcopyBinaryCommand(source: File, output: File): List<String> {
@@ -589,13 +589,17 @@ fun registerPcmConversionTask(
     description: String,
     source: File,
     output: Provider<RegularFile>,
-    extraInputs: ConfigurableFileCollection
+    extraInputs: ConfigurableFileCollection,
+    channels: Int = 1,
+    adpcm: Boolean = false
 ) {
     tasks.register<Exec>(taskName) {
         group = "n64"
         this.description = description
 
         inputs.file(source)
+        inputs.property("channels", channels)
+        inputs.property("adpcm", adpcm)
         if (!extraInputs.isEmpty) {
             inputs.files(extraInputs)
         }
@@ -605,7 +609,7 @@ fun registerPcmConversionTask(
             output.get().asFile.parentFile.mkdirs()
         }
 
-        commandLine(ffmpegPcmCommand(source, output.get().asFile))
+        commandLine(ffmpegPcmCommand(source, output.get().asFile, channels, adpcm))
     }
 }
 
@@ -820,13 +824,20 @@ fun registerGameBuildTasks(
     }
 
     val soundBuilds = mutableListOf<N64SoundAssetBuild>()
+    val streams = linkedMapOf<Int, String>()
+    val streamMusic = extension.streamMusic.get()
+    val adpcmMusic = extension.adpcmMusic.get()
+    require(!adpcmMusic || streamMusic) { "adpcmMusic requires streamMusic" }
+    require(!streamMusic || extension.cpuAudioMixer.get()) { "streamMusic requires cpuAudioMixer" }
 
     fun registerAudioAssetBuild(audioAsset: KengineN64SoundAsset, assetKind: String, stableIdPrefix: String) {
         val assetName = audioAsset.name
         val assetKindTaskName = assetKind.replaceFirstChar { it.uppercase() }
         val assetTaskName = cIdentifier(assetName).replaceFirstChar { it.uppercase() }
         val symbolName = "kengine_n64_${assetKind}_${cIdentifier(assetName)}"
-        val pcmFile = gameOutputDir.map { it.file("assets/sounds/$symbolName.pcm") }
+        val stream = streamMusic && assetKind == "music"
+        val suffix = if (stream && adpcmMusic) "ima" else "pcm"
+        val pcmFile = gameOutputDir.map { it.file("assets/sounds/$symbolName.$suffix") }
         val objectFile = gameOutputDir.map { it.file("assets/sounds/$symbolName.o") }
         val convertTaskName = "convert${taskPrefix}${assetKindTaskName}${assetTaskName}"
         val objcopyTaskName = "objcopy${taskPrefix}${assetKindTaskName}${assetTaskName}"
@@ -836,8 +847,15 @@ fun registerGameBuildTasks(
             "Converts $assetKind $assetName to PCM for $artifactBaseName.",
             audioAsset.source.get().asFile,
             pcmFile,
-            audioAsset.extraInputs
+            audioAsset.extraInputs,
+            channels = if (stream) 2 else 1,
+            adpcm = stream && adpcmMusic
         )
+        if (stream) {
+            val id = stableAssetId(stableIdPrefix, audioAsset.id.get())
+            require(streams.put(id, convertTaskName) == null) { "Duplicate music ID for $assetName" }
+            return
+        }
 
         registerObjcopyTask(
             objcopyTaskName,
@@ -866,6 +884,7 @@ fun registerGameBuildTasks(
         registerAudioAssetBuild(musicAsset, "music", "music:")
     }
 
+    val hasAudio = soundBuilds.isNotEmpty() || streams.isNotEmpty()
     if (spriteBuilds.isNotEmpty()) {
         val spriteManifestHeader = gameOutputDir.map { it.file("generated/kengine_n64_sprite_assets.h") }
         val spriteManifestSource = gameOutputDir.map { it.file("generated/kengine_n64_sprite_assets.c") }
@@ -940,7 +959,7 @@ fun registerGameBuildTasks(
         }
     }
 
-    if (soundBuilds.isNotEmpty()) {
+    if (hasAudio) {
         val soundManifestHeader = gameOutputDir.map { it.file("generated/kengine_n64_sound_assets.h") }
         val soundManifestSource = gameOutputDir.map { it.file("generated/kengine_n64_sound_assets.c") }
         val soundManifestObject = gameOutputDir.map { it.file("obj/kengine_n64_sound_assets.o") }
@@ -1379,7 +1398,7 @@ fun registerGameBuildTasks(
             inputs.files(tasks.named("generate${taskPrefix}SpriteAssetManifest"))
             inputs.files(spriteBuilds.map { tasks.named(it.objectTaskName) })
         }
-        if (soundBuilds.isNotEmpty()) {
+        if (hasAudio) {
             inputs.files(tasks.named("generate${taskPrefix}SoundAssetManifest"))
             inputs.files(soundBuilds.map { tasks.named(it.objectTaskName) })
         }
@@ -1399,6 +1418,12 @@ fun registerGameBuildTasks(
         inputs.files(worldMeshHeader).withPathSensitivity(PathSensitivity.NONE)
         inputs.property("requiresWorldMesh", extension.worldMeshHeader.isPresent)
         inputs.property("requiresRoomPack", extension.worldRoomPack.isPresent)
+        inputs.property("musicStreams", streams)
+        inputs.property("adpcmMusic", adpcmMusic)
+        if (streams.isNotEmpty()) {
+            inputs.files(streams.values.map { tasks.named(it) })
+            inputs.file(file("src/main/c/kengine_n64_stream.h"))
+        }
         if (extension.worldRoomPack.isPresent) {
             inputs.files(extension.worldRoomPack).withPathSensitivity(PathSensitivity.NONE)
         }
@@ -1445,7 +1470,7 @@ fun registerGameBuildTasks(
                 }
             }
 
-            if (soundBuilds.isNotEmpty()) {
+            if (hasAudio) {
                 val soundHeader = gameOutputDir.get().dir("generated").file("kengine_n64_sound_assets.h").asFile
                 val soundSource = gameOutputDir.get().dir("generated").file("kengine_n64_sound_assets.c").asFile
                 if (soundHeader.exists()) soundHeader.copyTo(staging.resolve("src/kengine_n64_sound_assets.h"), overwrite = true)
@@ -1468,17 +1493,41 @@ fun registerGameBuildTasks(
 
             val pack = extension.worldRoomPack.orNull?.asFile
             val stagedPack = staging.resolve("filesystem/rooms.bin")
-            val roomRules = if (pack != null) {
+            val fs = staging.resolve("filesystem")
+            // mkdfs includes everything in this directory, including removed tracks.
+            fs.listFiles()?.filter { it.name.startsWith("m") && it.extension in setOf("pcm", "ima") }?.forEach {
+                check(it.delete()) { "Could not remove stale music from $fs" }
+            }
+            val files = mutableListOf<String>()
+            val dfsFlags = StringBuilder()
+            if (pack != null) {
                 check(hasWorldMesh) { "worldRoomPack requires a world mesh header" }
                 check(pack.isFile && pack.length() > 0) { "Missing or empty generated room pack at $pack" }
-                stagedPack.parentFile.mkdirs()
+                fs.mkdirs()
                 pack.copyTo(stagedPack, overwrite = true)
-                "\nCFLAGS += -DKENGINE_N64_ROOM_PACK=1" +
-                    "\n$artifactBaseName.z64: \$(BUILD_DIR)/rooms.dfs" +
-                    "\n\$(BUILD_DIR)/rooms.dfs: filesystem/rooms.bin"
-            } else {
-                stagedPack.delete()
-                ""
+                files += "filesystem/rooms.bin"
+                dfsFlags.append("\nCFLAGS += -DKENGINE_N64_ROOM_PACK=1")
+            } else stagedPack.delete()
+            if (streams.isNotEmpty()) {
+                fs.mkdirs()
+                file("src/main/c/kengine_n64_stream.h").copyTo(staging.resolve("src/kengine_n64_stream.h"), overwrite = true)
+                for ((id, task) in streams) {
+                    val pcm = tasks.named(task).get().outputs.files.singleFile
+                    val block = if (adpcmMusic) 1024L else 4L
+                    check(pcm.length() in block..0xffffffL && pcm.length() % block == 0L) {
+                        "Expected whole $block-byte blocks under 16 MiB per DragonFS track at $pcm"
+                    }
+                    val name = "m$id.${pcm.extension}"
+                    pcm.copyTo(fs.resolve(name), overwrite = true)
+                    files += "filesystem/$name"
+                }
+                dfsFlags.append("\nCFLAGS += -DKENGINE_N64_STREAM_MUSIC=1")
+                if (adpcmMusic) dfsFlags.append("\nCFLAGS += -DKENGINE_N64_STREAM_IMA=1")
+            }
+            if (files.isNotEmpty()) {
+                val image = if (pack != null) "rooms.dfs" else "music.dfs"
+                dfsFlags.append("\n$artifactBaseName.z64: \$(BUILD_DIR)/$image")
+                dfsFlags.append("\n\$(BUILD_DIR)/$image: " + files.joinToString(" "))
             }
 
             val libName = "lib${kotlinOutputBaseName}"
@@ -1486,12 +1535,12 @@ fun registerGameBuildTasks(
                 "\nOBJS += \$(BUILD_DIR)/kengine_n64_sprite_assets.o" +
                 spriteBuilds.joinToString("") { "\nOBJS += assets/${it.objectFile.get().asFile.name}" }
             } else ""
-            val soundObjs = if (soundBuilds.isNotEmpty()) {
+            val soundObjs = if (hasAudio) {
                 "\nOBJS += \$(BUILD_DIR)/kengine_n64_sound_assets.o" +
                 soundBuilds.joinToString("") { "\nOBJS += assets/${it.objectFile.get().asFile.name}" }
             } else ""
             val spriteDefs = if (spriteBuilds.isNotEmpty()) "\nCFLAGS += -DKENGINE_N64_SPRITE_ASSETS=1" else ""
-            val soundDefs = if (soundBuilds.isNotEmpty()) "\nCFLAGS += -DKENGINE_N64_SOUND_ASSETS=1" else ""
+            val soundDefs = if (hasAudio) "\nCFLAGS += -DKENGINE_N64_SOUND_ASSETS=1" else ""
             val worldMeshDefs = if (hasWorldMesh)
                 "\nCFLAGS += -DKENGINE_N64_WORLD_MESH=1 -DKENGINE_N64_USE_RDPQ_RENDER=1 -DKENGINE_N64_USE_GL=1" else ""
             // Keep the RSP vertex loader's unused instructions zero in recorded GL lists.
@@ -1515,7 +1564,7 @@ fun registerGameBuildTasks(
                 |OBJS = ${'$'}(BUILD_DIR)/main.o$spriteObjs$soundObjs
                 |KOTLIN_LIB = ${'$'}(CURDIR)/kotlin/$libName.a
                 |
-                |$artifactBaseName.z64: N64_ROM_TITLE="$displayName"$roomRules
+                |$artifactBaseName.z64: N64_ROM_TITLE="$displayName"$dfsFlags
                 |
                 |${'$'}(BUILD_DIR)/$artifactBaseName.elf: ${'$'}(OBJS) ${'$'}(KOTLIN_LIB)
                 |
@@ -1538,7 +1587,7 @@ fun registerGameBuildTasks(
         if (spriteBuilds.isNotEmpty()) {
             dependsOn("generate${taskPrefix}SpriteAssetManifest")
         }
-        if (soundBuilds.isNotEmpty()) {
+        if (hasAudio) {
             dependsOn("generate${taskPrefix}SoundAssetManifest")
         }
 
@@ -1568,7 +1617,7 @@ fun registerGameBuildTasks(
                     if (spriteBuilds.isNotEmpty()) {
                         add("-DKENGINE_N64_SPRITE_ASSETS=1")
                     }
-                    if (soundBuilds.isNotEmpty()) {
+                    if (hasAudio) {
                         add("-DKENGINE_N64_SOUND_ASSETS=1")
                     }
                     add("-c")
@@ -1591,7 +1640,7 @@ fun registerGameBuildTasks(
             dependsOn("compile${taskPrefix}SpriteAssetManifest")
             spriteBuilds.forEach { dependsOn(it.objectTaskName) }
         }
-        if (soundBuilds.isNotEmpty()) {
+        if (hasAudio) {
             dependsOn("compile${taskPrefix}SoundAssetManifest")
             soundBuilds.forEach { dependsOn(it.objectTaskName) }
         }
@@ -1601,6 +1650,7 @@ fun registerGameBuildTasks(
         outputs.file(gameElf)
 
         doFirst {
+            check(streams.isEmpty()) { "Streamed music requires the Docker ROM task with DragonFS" }
             gameElf.get().asFile.parentFile.mkdirs()
             configureN64Environment()
             val n64Inst = n64Toolchain()
@@ -1618,7 +1668,7 @@ fun registerGameBuildTasks(
                             add(it.objectFile.get().asFile.absolutePath)
                         }
                     }
-                    if (soundBuilds.isNotEmpty()) {
+                    if (hasAudio) {
                         add(gameOutputDir.get().file("obj/kengine_n64_sound_assets.o").asFile.absolutePath)
                         soundBuilds.forEach {
                             add(it.objectFile.get().asFile.absolutePath)
@@ -1730,6 +1780,9 @@ fun registerGameBuildTasks(
         doLast {
             val builtRom = staging.resolve("$artifactBaseName.z64")
             if (builtRom.exists()) {
+                check(streams.isEmpty() || builtRom.length() <= 64L * 1024 * 1024) {
+                    "Streamed ROM exceeds 64 MiB. Reduce the total length of music."
+                }
                 val outputFile = gameZ64.get().asFile
                 outputFile.parentFile.mkdirs()
                 builtRom.copyTo(outputFile, overwrite = true)

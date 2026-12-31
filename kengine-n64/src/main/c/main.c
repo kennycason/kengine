@@ -158,6 +158,13 @@ static void kengine_pcm_command(int type, int id, int volume) {
     }
     bool loop = type == KENGINE_AUDIO_LOOP_MUSIC;
     if (!loop && type != KENGINE_AUDIO_PLAY_SOUND) return;
+#ifdef KENGINE_N64_STREAM_MUSIC
+    if (loop) {
+        music_id = id;
+        kengine_pcm_volume(music, volume);
+        return;
+    }
+#endif
     if (loop && music_id && music_id == id) {
         kengine_pcm_volume(music, volume);
         return;
@@ -1816,6 +1823,8 @@ int main(void) {
 #endif
 #ifdef KENGINE_N64_ROOM_PACK
     init_rooms();
+#elif defined(KENGINE_N64_STREAM_MUSIC)
+    if (dfs_init(DFS_DEFAULT_LOCATION) != DFS_ESUCCESS) return 1;
 #endif
     joypad_init();
     timer_init();
@@ -1897,6 +1906,9 @@ int main(void) {
 #if defined(KENGINE_N64_SOUND_ASSETS) && (defined(KENGINE_N64_USE_GL) || defined(KENGINE_N64_CPU_MIXER))
         // Prepare the next audio block before starting a scene.
         if (audio_count > 0) execute_audio_commands(audio_commands, audio_count);
+#ifdef KENGINE_N64_STREAM_MUSIC
+        kengine_stream_service(music_id, voices[KENGINE_AUDIO_MUSIC_CHANNEL].target >> 7);
+#endif
         kengine_fill_audio();
 #endif
 
